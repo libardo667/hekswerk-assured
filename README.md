@@ -195,13 +195,24 @@ can contain existing hook commands and must stay private.
 
 ## Compatibility and evaluation
 
+The current source builds **0.1.6**. It corrects Windows launcher removal,
+closes the sample SQLite connections explicitly and writes consistent ZIP
+metadata across platforms. The [live trials](showcase/trials/verification.md)
+used 0.1.5. No new model results are claimed for this maintenance release.
+
 | Surface | Evidence and limits |
 |---|---|
 | Linux x86-64, Python 3.12, Git 2.43 | Tested install, removal, rollback, event replay, snapshots, user launcher and both native discovery paths |
+| [GitHub Actions](https://github.com/libardo667/hekswerk-assured/actions/workflows/verify.yml) | Python 3.13 on Linux, macOS and Windows, plus 3.11 on Linux. Checks the runtime digest, both event protocols, installation, rollback, removal and offline tests. See each job for its result and skips |
 | Codex CLI 0.179.0 | Native discovery, packaged replays and a trusted Stop continuation that triggered delegation during [whole-release review](docs/results.md#codex-whole-release-review). New commands require approval |
 | Antigravity CLI 1.6.0 and 1.6.1 | Native configuration validation, role-filter probe and live 1.6.1 completion with a reviewer message and post-review check. See [live results](docs/results.md) |
-| macOS, Windows | Portable Python implementation, Unix launcher and Windows CMD launcher, platform-specific file locks. No native OS run here. Use default command shells. Custom PowerShell hooks may require different quoting |
+| macOS, Windows | Hosted OS tests use simulated agent events. Live client discovery, native trust and model behavior remain unverified on these systems. Use default command shells. Custom PowerShell hooks may require different quoting |
 | Other clients, cloud and remote workers | Outside the tested surface. Agent Plugins 1.1 uses different event shapes and capabilities |
+
+To reproduce the CI digest check, run `python3 build.py --source` followed
+by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
+0.1.6 SHA-256 is `3a1ab2c90f684d63124ebdbf4147ec9708be4491deead12882d617915821391f`.
+This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture
 set have Node 18+, Make and a C99 compiler available. Native probes are

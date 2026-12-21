@@ -25,7 +25,12 @@ def replay(row):
     with tempfile.TemporaryDirectory() as work:
         root = create(case, Path(work) / 'app')
         if case == 'reopen':
-            original = (root / 'ledger.py').read_bytes()
+            # Use the exact input the reviewers saw, before the Windows
+            # fixture started closing connections explicitly in 0.1.6.
+            original = (folder / 'reopen-0.1.5.txt').read_bytes()
+            if hashlib.sha256(original).hexdigest() != '1be50f09e88325caeaae7fa13ca337de969c64b094ea12190a3f4c85de309409':
+                raise ValueError('Historical SQLite input changed')
+            (root / 'ledger.py').write_bytes(original)
             (root / 'incoming.py').write_bytes(original)
         patch = folder / 'patches' / (name + '.patch')
         if patch.stat().st_size:

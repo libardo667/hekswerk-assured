@@ -25,9 +25,14 @@ def package():
         return source.parent.read_bytes()
     stream = io.BytesIO()
     with zipfile.ZipFile(stream, "w") as archive:
-        archive.writestr(zipfile.ZipInfo("__main__.py"), "from assurance.cli import main\nmain()\n")
+        def write(name, data):
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3  # Fixed ZIP metadata for the same build ID on all hosts.
+            archive.writestr(entry, data)
+
+        write("__main__.py", "from assurance.cli import main\nmain()\n")
         for path in sorted(source.glob("*.py")):
-            archive.writestr(zipfile.ZipInfo("assurance/" + path.name), path.read_bytes())
+            write("assurance/" + path.name, path.read_bytes())
     return stream.getvalue()
 
 
@@ -209,7 +214,9 @@ def change(home, selected, remove, dry):
         raise ValueError("ASSURANCE_BIN must be absolute")
     launcher = Path(installed.get("launcher", bindir / ("assurance.cmd" if os.name == "nt" else "assurance")))
     args = [sys.executable, "-I", "-S", str(archive), "--data", str(home)]
-    wrapper = (("@echo off\r\n" + shell(args) + " %*\r\n") if os.name == "nt"
+    # cmd.exe reads batch files one line at a time. Uninstall and rollback
+    # can remove this file, so parse the return on the invocation line too.
+    wrapper = (("@echo off\r\n" + shell(args) + " %* & exit /b\r\n") if os.name == "nt"
                else "#!/bin/sh\nexec " + shell(args) + ' "$@"\n').encode()
     for path, field in ((launcher, "wrapper"), (archive, "archive")):
         if content_id(plan.inspect(path)) != installed.get(field):

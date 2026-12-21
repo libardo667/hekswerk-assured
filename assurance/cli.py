@@ -13,7 +13,7 @@ from . import lifecycle
 from .policy import ROUNDS
 from .storage import atomic, data_home, encode, locked, preferences, read
 
-VERSION = "0.1.5"
+VERSION = "0.1.6"
 
 
 def parser():

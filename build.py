@@ -19,7 +19,7 @@ SHOWCASE = {
     "showcase/trials": (
         "collections.cjs", "command_evidence.py", "cross.cjs", "crossover.json",
         "crossover.md", "crossover.py", "effects.cjs", "exercises.json",
-        "ledger_cost.py", "observations.json", "replay.py", "rival.cjs",
+        "ledger_cost.py", "observations.json", "reopen-0.1.5.txt", "replay.py", "rival.cjs",
         "separate.json", "separate_databases.py", "setup.md", "shared.log",
         "timing.cjs", "verification.md",
     ),

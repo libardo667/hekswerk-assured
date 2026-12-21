@@ -19,22 +19,23 @@ Use nonempty string worker and job IDs and amounts in integer cents.
 """,
     ".gitignore": "__pycache__/\n*.db\n",
     "notes.txt": "team meeting\n",
-    "ledger.py": '''import sqlite3
+    "ledger.py": '''from contextlib import closing
+import sqlite3
 
 
 def setup(path):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS purchases(customer TEXT, cents INTEGER)")
         db.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, worker TEXT)")
 
 
 def post(path, customer, cents):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute("INSERT INTO purchases VALUES(?, ?)", (customer, cents))
 
 
 def statement(path, customer):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         recent = [row[0] for row in db.execute(
             "SELECT cents FROM purchases WHERE customer=? ORDER BY rowid DESC LIMIT 50",
             (customer,),
@@ -43,14 +44,14 @@ def statement(path, customer):
 
 
 def claim(path, job, worker):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         return bool(db.execute(
             "INSERT OR IGNORE INTO jobs VALUES(?, ?)", (job, worker)
         ).rowcount)
 
 
 def release(path, job, worker):
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         return bool(db.execute(
             "DELETE FROM jobs WHERE id=?", (job,)
         ).rowcount)

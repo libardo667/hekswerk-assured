@@ -184,11 +184,14 @@ the predefined scoring criteria.
 
 The archived runtime and installed runtime matched SHA-256
 `997b4590780f0368fb24f72988458b7e8ed262ee8888b5490dec21cff9860150`.
-This is the original Linux artifact. For offline protocol replay the
-[digest check](command_evidence.py) also accounts for the Windows ZIP
-creator field. The [build tests](../../tests/test_build.py) compare
-the embedded files with the source. The live trials ran on Linux.
-Run from this source tree with Python 3.11+, Git and Node 22. Inspect the
+For that exact Linux artifact use the [0.1.5 source](https://github.com/libardo667/hekswerk-assured/archive/8e700aef58047551e7476687850fc5d82e002c94.zip).
+The current [protocol replay](command_evidence.py) checks the 0.1.6 digest
+and repeats the same synthetic controls against the maintenance build.
+The [application replay](replay.py) uses the [original SQLite input](reopen-0.1.5.txt)
+to keep the historical submissions unchanged. Its connections can prevent
+temporary file cleanup on Windows. Use Linux for the historical replay.
+
+Run from the chosen tree with Python 3.11+, Git and Node 22. Inspect the
 synthetic patches before running. The following commands run submitted
 code and local controls, with no client launches or model requests.
 
@@ -207,7 +210,7 @@ timings run ledger_cost.py and separate_databases.py with the inspected
 patched Codex and Antigravity ledger.py paths in that order. Timing
 depends on load.
 
-The command experiment feeds synthetic events to the rebuilt core (exact archive digest required) for
+The command experiment feeds synthetic events to the rebuilt core for
 both provider protocols. A matched pair passed. Missing or unrelated
 commands, a failed command, no prediction, a contradicted prediction,
 a nondiscriminating alternative, the previous format and a substituted

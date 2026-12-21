@@ -342,6 +342,20 @@ console.log(process.argv[1], JSON.stringify(rows));
         self.assertFalse(self.launcher.exists())
         self.assertFalse((self.data / "assurance.pyz").exists())
 
+    def test_launcher_preserves_failure_and_self_removal_status(self):
+        self.setup_hooks()
+        def launch(*args):
+            return subprocess.run([str(self.launcher), *args], env=self.env, cwd=self.temp,
+                                  capture_output=True, text=True, timeout=15)
+        refused = launch("policy", "invalid")
+        self.assertEqual(refused.returncode, 2, refused)
+        self.assertTrue(self.launcher.is_file())
+        removed = launch("uninstall")
+        self.assertEqual(removed.returncode, 0, removed)
+        self.assertEqual(removed.stderr, "")
+        self.assertFalse(self.launcher.exists())
+        self.assertFalse((self.data / "assurance.pyz").exists())
+
     def test_drift(self):
         self.setup_hooks()
         f = self.ag / "hooks.json"
