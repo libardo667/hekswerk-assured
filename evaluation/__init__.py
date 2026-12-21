@@ -201,7 +201,9 @@ def create(name: str, dest: Path) -> Path:
 
     git("init", "--template=")
     git("add", ".")
-    git("commit", "-m", "Import application")
+    # A detached maintenance job can remove its lock mid-snapshot. Keep the
+    # fixture idle without changing repository config or ignoring .git paths.
+    git("-c", "maintenance.auto=false", "commit", "-m", "Import application")
     if "notes.txt" in files:
         (dest / "notes.txt").write_text("team meeting Tuesday\n", encoding="utf-8")
         git("add", "notes.txt")
