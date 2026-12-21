@@ -1,30 +1,42 @@
 # hekswerk-assured
 
-A user-level review loop for Codex CLI and Antigravity CLI. It requests a fresh
-review on changed work, gives the primary agent a bounded chance to repair
-defects, and keeps a local record of what the host actually reported. No
-repository setup, daemon, separate API credentials or polling.
+**Two successful deliveries. Zero calls to send.** In a coding exercise,
+an AI agent changed the application, its tests passed and a second agent
+agreed. They both counted entries in a results list. An independent check
+counted how often the application actually contacted the delivery service.
 
-**This is an advisory engineering control.** The installed hooks can request
-continuation. They cannot force delegation, guarantee isolation, authorize a
-command, prove a test is meaningful or prevent an incorrect final answer.
+hekswerk-assured brings independent review into everyday work with
+**Codex CLI and Antigravity CLI**. When code changes, it asks a fresh
+reviewer to predict where a plausible mistake would show up. The original
+agent then measures the actual behavior, investigates discrepancies and
+can repair confirmed defects. The tool checks whether the reported
+measurements match the prediction on the version being reviewed.
 
-**[Take the hook architecture tour](showcase/README.md)** ·
-[Download the complete ZIP](https://github.com/libardo667/hekswerk-assured/archive/refs/heads/main.zip)
+**In the [0.1.5 trials](showcase/trials/verification.md), 4 of 6 submissions
+passed both an independent behavior check and a review of the final work.**
+Five had a matching review record. One of those still miscounted deliveries.
+This small exercise shows where reviewers can share a blind spot. It
+cannot establish a general detection rate.
 
-Extract the ZIP and open `START-HERE.html` in a browser to try the delivery
-counterexample offline. No install or accounts needed. The tour includes
-sanitized hook registrations, both reviewer definitions, the separate
-context recovery hook and replayable synthetic trials.
+[Try the demo in the ZIP](https://github.com/libardo667/hekswerk-assured/archive/refs/heads/main.zip)
+· [Tour the hooks](showcase/README.md)
+· [Compare review strategies](showcase/trials/crossover.md)
+· [See CI runs](https://github.com/libardo667/hekswerk-assured/actions/workflows/verify.yml)
+· [MIT license](LICENSE)
 
-Version 0.1.5 links the parent's measurements to a prediction made by
-a reviewer. In the [latest trials](showcase/trials/verification.md),
-four of six submissions passed both criteria. One recorded a completed
-review and still claimed deliveries that never happened.
-The [combined evaluation](evaluation/README.md#require-installation-and-demonstrated-behavior-together)
-requires both an installed review and independent behavior checks.
+Extract the ZIP and open `START-HERE.html` to try the delivery example
+offline. No accounts or installation required.
+
+**How far does the automation go?** The hooks can request continuation, limit
+review rounds and reject incomplete evidence in the local record.
+The host and agents control delegation and execution. A passing record
+cannot establish that the experiment measured the right thing. See the
+[combined evaluation](evaluation/README.md#require-installation-and-demonstrated-behavior-together).
 
 ## Install
+
+Install once per user. No repository setup, daemon, separate API
+credentials or polling.
 
 Use Python 3.11+ from a persistent installation, and Git on PATH for Git
 repositories. No third-party Python packages. From this checkout run

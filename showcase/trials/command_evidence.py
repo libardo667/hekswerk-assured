@@ -6,8 +6,14 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-if hashlib.sha256(archive.read_bytes()).hexdigest() != '997b4590780f0368fb24f72988458b7e8ed262ee8888b5490dec21cff9860150':
-    raise ValueError('Use the frozen 0.1.5 build')
+# Python records the producing OS in each ZipInfo header (0 on Windows, 3 on Unix).
+expected = ('3d576a0a747211ebe8461a06f5e4a8a188c19d64e2448e7cb85cc77946599d0f'
+            if sys.platform == 'win32' else
+            '997b4590780f0368fb24f72988458b7e8ed262ee8888b5490dec21cff9860150')
+actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+if actual != expected:
+    raise ValueError(f'Use the frozen 0.1.5 build. Expected {expected}, got {actual}')
+print('Verified 0.1.5 SHA-256', actual)
 sys.path.insert(0, str(archive))
 from assurance import lifecycle
 from assurance.events import Event

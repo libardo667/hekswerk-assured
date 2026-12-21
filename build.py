@@ -33,7 +33,10 @@ SHOWCASE = {
 
 
 def source_bundle(root):
-    files = [root / name for name in (".gitignore", "README.md", "build.py", "START-HERE.html")]
+    files = [root / name for name in (
+        ".gitignore", ".gitattributes", ".github/workflows/verify.yml", "LICENSE",
+        "README.md", "build.py", "START-HERE.html",
+    )]
     for folder, entries in SHOWCASE.items():
         files.extend(root / folder / name for name in entries)
     for folder, patterns in (("assurance", ("*.py",)), ("tests", ("*.py",)),

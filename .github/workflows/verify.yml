@@ -1,0 +1,44 @@
+name: Verify
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ['3.13']
+        include:
+          - os: ubuntu-latest
+            python: '3.11'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Build runtime and source ZIP
+        run: python -B build.py --source
+      - name: Check release digest and replay both hook protocols
+        run: python -I -S -B showcase/trials/command_evidence.py
+      - name: Test offline installation, behavior and portability
+        run: python -B -m unittest discover -v
+      - name: Check the separate recovery hook and replay the recorded trials
+        if: runner.os == 'Linux' && matrix.python == '3.13'
+        run: |
+          python -B showcase/profiles/test_post_compaction_guard.py
+          python -I -S -B showcase/trials/replay.py

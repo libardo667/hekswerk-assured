@@ -23,6 +23,11 @@ class ReviewBundle(unittest.TestCase):
                 self.assertIn("hekswerk-assured/docs/self-review.md", files)
                 self.assertIn("hekswerk-assured/START-HERE.html", files)
                 self.assertIn("hekswerk-assured/showcase/trials/replay.py", files)
+                for name in ("LICENSE", ".gitattributes", ".github/workflows/verify.yml",
+                             "showcase/profiles/hekswerk_reviewer.toml",
+                             "showcase/profiles/hekswerk_reviewer.md"):
+                    self.assertEqual(archive.read("hekswerk-assured/" + name),
+                                     (root / name).read_bytes())
                 self.assertFalse(any("/dist/" in p or "/.git/" in p for p in files))
                 archive.extractall(tmp)
             copy = Path(tmp) / "hekswerk-assured"
@@ -33,6 +38,15 @@ class ReviewBundle(unittest.TestCase):
             for name in ("profiles/hooks.json", "profiles/SKILL.md", "trials/private.log"):
                 (copy / "showcase" / name).write_text("private")
             self.assertEqual(source_bundle(copy), source_bundle(root))
+
+    def test_runtime_payload(self):
+        source = Path(__file__).resolve().parents[1] / "assurance"
+        with zipfile.ZipFile(io.BytesIO(package())) as archive:
+            expected = {"assurance/" + p.name: p.read_bytes() for p in source.glob("*.py")}
+            expected["__main__.py"] = b"from assurance.cli import main\nmain()\n"
+            self.assertCountEqual(archive.namelist(), list(expected))
+            for name, data in expected.items():
+                self.assertEqual(archive.read(name), data)
 
     def test_example_profiles(self):
         examples = Path(__file__).resolve().parents[1] / "showcase/profiles"

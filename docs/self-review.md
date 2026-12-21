@@ -24,7 +24,8 @@ automatic Stop path as well, use the following procedure.
 
 1. Run `python3 build.py --source`. Check the file list with
    `python3 -m zipfile -l dist/hekswerk-assured-source.zip`. This includes
-   the build script, README, ignore file, modules, tests, docs and evaluation
+   the build script, README, license, Git attributes, CI workflow, ignore
+   file, modules, tests, docs and evaluation
    files, plus the offline tour and curated synthetic trials. Review any
    local additions in these directories before sharing.
    Check that the release source archive matches the code under review.

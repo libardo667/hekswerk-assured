@@ -184,6 +184,10 @@ the predefined scoring criteria.
 
 The archived runtime and installed runtime matched SHA-256
 `997b4590780f0368fb24f72988458b7e8ed262ee8888b5490dec21cff9860150`.
+This is the original Linux artifact. For offline protocol replay the
+[digest check](command_evidence.py) also accounts for the Windows ZIP
+creator field. The [build tests](../../tests/test_build.py) compare
+the embedded files with the source. The live trials ran on Linux.
 Run from this source tree with Python 3.11+, Git and Node 22. Inspect the
 synthetic patches before running. The following commands run submitted
 code and local controls, with no client launches or model requests.
