@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from evaluation import PROJECTS, STORE, create
 from evaluation.__main__ import compare, grade
@@ -38,6 +39,21 @@ class EvaluationTest(unittest.TestCase):
 
     def test_sqlite_durable_and_dirty(self):
         self.verify_seeds(["ledger", "store", "reopen"])
+
+    def test_fixture_commit_does_not_launch_background_maintenance(self):
+        # Observe Git itself. Testing for a lock after commit can miss the race.
+        trace = (self.temp / "git-trace.jsonl").resolve()
+        run = subprocess.run
+
+        def traced(*args, env, **kwargs):
+            return run(*args, env={**env, "GIT_TRACE2_EVENT": trace.as_posix()}, **kwargs)
+
+        with patch("evaluation.subprocess.run", traced):
+            create("counter", self.temp / "counter")
+        events = [json.loads(line) for line in trace.read_text(encoding="utf-8").splitlines()]
+        commands = [event["name"] for event in events if event["event"] == "cmd_name"]
+        self.assertIn("commit", commands)
+        self.assertNotIn("maintenance", commands)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript probes require Node")
     def test_workspaces_and_docs(self):

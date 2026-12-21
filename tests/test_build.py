@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from assurance import antigravity, codex, policy
@@ -14,6 +15,20 @@ from build import source_bundle
 
 
 class ReviewBundle(unittest.TestCase):
+    def test_source_metadata_ignores_host_defaults(self):
+        root = Path(__file__).resolve().parents[1]
+        original = zipfile.ZipInfo.__init__
+
+        def windows_creator(entry, *args, **kwargs):
+            original(entry, *args, **kwargs)
+            entry.create_system = 0
+
+        with patch.object(zipfile.ZipInfo, "__init__", windows_creator):
+            data = source_bundle(root)
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            self.assertEqual(archive.namelist(), sorted(archive.namelist()))
+            self.assertEqual({entry.create_system for entry in archive.infolist()}, {3})
+
     def test_round_trip(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:

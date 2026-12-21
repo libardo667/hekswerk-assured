@@ -45,11 +45,13 @@ def source_bundle(root):
             files.extend((root / folder).glob(pattern))
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        for path in sorted(files):
+        for path in sorted(files, key=lambda p: p.relative_to(root).as_posix()):
             if path.resolve() != path or not path.is_file():
                 raise ValueError(f"unsafe source entry {path}")
             name = "hekswerk-assured/" + path.relative_to(root).as_posix()
-            archive.writestr(zipfile.ZipInfo(name), path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
+            entry = zipfile.ZipInfo(name)
+            entry.create_system = 3  # Match the runtime's fixed ZIP creator on every host.
+            archive.writestr(entry, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     return data.getvalue()
 
 
