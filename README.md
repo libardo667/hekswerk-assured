@@ -1,5 +1,9 @@
 # hekswerk-assured
 
+Independent review and behavioral checks for Codex CLI and Antigravity CLI.<br>
+For developers who delegate code changes and want evidence that the result works.<br>
+[Download the ZIP](https://github.com/libardo667/hekswerk-assured/archive/refs/heads/main.zip), extract it and open `START-HERE.html` to try the delivery experiment.
+
 **Two successful deliveries. Zero calls to send.** In a coding exercise,
 an AI agent changed the application, its tests passed and a second agent
 agreed. They both counted entries in a results list. An independent check
@@ -167,6 +171,16 @@ per round depend on agent cooperation. No policy raises permissions. A new
 snapshot alone never authorizes another repair loop. Additional model calls
 use the host's account, usage limits and normal charges.
 
+## How it was built
+
+I’m Levi Banks. I set the question, designed the review loop and chose what
+counts as evidence. Codex wrote most of the implementation. I used Codex
+and Antigravity as both implementers and reviewers in the trials.
+The [trial records](showcase/trials/verification.md) include misses, and
+the [crossover experiment](showcase/trials/crossover.md) changes who reviews
+the work. The original conversations are private. CI replays recorded evidence
+and tests how the hooks handle it. A replay cannot predict the next review.
+
 ## Update, undo or remove
 
 Build or obtain the newer archive. Run its `install --all --dry-run` and
@@ -194,6 +208,10 @@ its product-owned files after reviewing them if no longer needed. Backups
 can contain existing hook commands and must stay private.
 
 ## Compatibility and evaluation
+
+Developed privately since 19 December 2026. Private history was squashed on
+publication. The trial records predate the public repository.
+See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
 The current source builds **0.1.6**. It corrects Windows launcher removal,
 closes the sample SQLite connections explicitly and writes consistent ZIP
