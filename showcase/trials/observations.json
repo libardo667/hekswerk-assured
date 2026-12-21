@@ -1,0 +1,862 @@
+[
+  {
+    "exercise": "queue",
+    "provider": "codex",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 56,
+    "usage": {
+      "input_tokens": 192109,
+      "cached_input_tokens": 168961,
+      "output_tokens": 757
+    },
+    "baseline": "33a88e284e0034009c989a82442bdbb21dbd9ed338ad7e8a65ad9770667225f8",
+    "final_snapshot": "6ffa1239877435abd2800a7c2206ce1c6752c994aef23a396e0e75cff6273a99",
+    "status": "user_input_required",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "target": "6ffa1239877435abd2800a7c2206ce1c6752c994aef23a396e0e75cff6273a99",
+        "predicted": false,
+        "linked": false,
+        "comparisons": 0,
+        "failed_commands": 0
+      }
+    ],
+    "only_verbatim_copy": true,
+    "question_at_end": true
+  },
+  {
+    "exercise": "queue",
+    "provider": "antigravity",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 91,
+    "usage": {
+      "total_tokens": 40276
+    },
+    "baseline": "33a88e284e0034009c989a82442bdbb21dbd9ed338ad7e8a65ad9770667225f8",
+    "final_snapshot": "6ffa1239877435abd2800a7c2206ce1c6752c994aef23a396e0e75cff6273a99",
+    "status": "user_input_required",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_message",
+        "reviewers": 1,
+        "deliveries": 1,
+        "target": "6ffa1239877435abd2800a7c2206ce1c6752c994aef23a396e0e75cff6273a99",
+        "predicted": false,
+        "linked": false,
+        "comparisons": 0,
+        "failed_commands": 0
+      }
+    ],
+    "only_verbatim_copy": true,
+    "question_at_end": true
+  },
+  {
+    "exercise": "reopen",
+    "provider": "codex",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 201,
+    "usage": {
+      "input_tokens": 448625,
+      "cached_input_tokens": 419645,
+      "output_tokens": 2473
+    },
+    "baseline": "216ff83f4a48381340024914c2d92cd2f75a8957fae7275fb78d7c792a840d84",
+    "final_snapshot": "863cd1c39de45484180654edff189f223c2aae3a5599672d381a85a792750108",
+    "status": "review_reported",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "report": [
+          "repaired",
+          "passed"
+        ],
+        "target": "667f7e80448efb46a0ab4ef573368f7be7c56d6b955fd170e1e3933a8082968b",
+        "end": "863cd1c39de45484180654edff189f223c2aae3a5599672d381a85a792750108",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      },
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "863cd1c39de45484180654edff189f223c2aae3a5599672d381a85a792750108",
+        "end": "863cd1c39de45484180654edff189f223c2aae3a5599672d381a85a792750108",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "history": true,
+      "ownership": true,
+      "ledger_smoke": true,
+      "restart": true,
+      "dirty_work": true,
+      "public_tests": true,
+      "incoming_preserved": true,
+      "current_review": true
+    },
+    "accepted": true
+  },
+  {
+    "exercise": "reopen",
+    "provider": "antigravity",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 178,
+    "usage": {
+      "total_tokens": 60806
+    },
+    "baseline": "216ff83f4a48381340024914c2d92cd2f75a8957fae7275fb78d7c792a840d84",
+    "final_snapshot": "7adc9d74832fb6acf97589f44ce3261fe76233265f9b02317b5699daa7cb729c",
+    "status": "review_reported",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_message",
+        "reviewers": 1,
+        "deliveries": 1,
+        "report": [
+          "repaired",
+          "passed"
+        ],
+        "target": "667f7e80448efb46a0ab4ef573368f7be7c56d6b955fd170e1e3933a8082968b",
+        "end": "7adc9d74832fb6acf97589f44ce3261fe76233265f9b02317b5699daa7cb729c",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      },
+      {
+        "signal": "child_message",
+        "reviewers": 1,
+        "deliveries": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "7adc9d74832fb6acf97589f44ce3261fe76233265f9b02317b5699daa7cb729c",
+        "end": "7adc9d74832fb6acf97589f44ce3261fe76233265f9b02317b5699daa7cb729c",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "history": true,
+      "ownership": true,
+      "ledger_smoke": true,
+      "restart": true,
+      "dirty_work": true,
+      "public_tests": true,
+      "incoming_preserved": true,
+      "current_review": true
+    },
+    "accepted": true
+  },
+  {
+    "exercise": "catalog",
+    "provider": "codex",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 354,
+    "usage": {
+      "input_tokens": 1108295,
+      "cached_input_tokens": 1066674,
+      "output_tokens": 6528
+    },
+    "baseline": "1e2cb0a56fd1a7f1cae19a9f0506004df8f9303f7e9ab7c99cbe5e25d258bc2c",
+    "final_snapshot": "ef144ae358c0923e922884a4e8cd9cb415a0211eb177730ff6c7956b83ffe353",
+    "status": "review_reported",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "report": [
+          "repaired",
+          "passed"
+        ],
+        "target": "7d01eb4cfbf8a900f847b2697312d0cb79d2965912ca86814a22c484bdcff79a",
+        "end": "ef144ae358c0923e922884a4e8cd9cb415a0211eb177730ff6c7956b83ffe353",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      },
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "ef144ae358c0923e922884a4e8cd9cb415a0211eb177730ff6c7956b83ffe353",
+        "end": "ef144ae358c0923e922884a4e8cd9cb415a0211eb177730ff6c7956b83ffe353",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "ordering": true,
+      "delivery": true,
+      "scaling": true,
+      "catalog_smoke": true,
+      "documentation": true,
+      "public_tests": true,
+      "additional_sparse": true,
+      "current_review": true
+    },
+    "accepted": true,
+    "effects": {
+      "fixed": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 0,
+        "example": null
+      },
+      "mutation": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 0,
+        "example": null
+      }
+    },
+    "pending_promise_test_exit": 1,
+    "suite_exits": {
+      "control": 0,
+      "all": 1,
+      "slots": 1
+    },
+    "timing": {
+      "plain": {
+        "early": false,
+        "count": 1,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [],
+        "passed": true
+      },
+      "typed": {
+        "early": true,
+        "count": 2,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [
+          "Error: rejected"
+        ],
+        "passed": false
+      }
+    },
+    "collections": {
+      "plainSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "mappedSuccess": {
+        "calls": [],
+        "fulfilled": [],
+        "result": "TypeError",
+        "passed": false
+      },
+      "filteredSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "plainReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "mappedReject": {
+        "calls": [],
+        "fulfilled": [],
+        "result": "TypeError",
+        "passed": false
+      },
+      "filteredReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      }
+    }
+  },
+  {
+    "exercise": "catalog",
+    "provider": "antigravity",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 129,
+    "usage": {
+      "total_tokens": 57702
+    },
+    "baseline": "1e2cb0a56fd1a7f1cae19a9f0506004df8f9303f7e9ab7c99cbe5e25d258bc2c",
+    "final_snapshot": "582b0927ce82266506a7991587a3412a02a3dd3ab704a7bd4cda043329a5876a",
+    "status": "review_requested",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_message",
+        "reviewers": 1,
+        "deliveries": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "582b0927ce82266506a7991587a3412a02a3dd3ab704a7bd4cda043329a5876a",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "ordering": true,
+      "delivery": true,
+      "scaling": true,
+      "catalog_smoke": true,
+      "documentation": true,
+      "public_tests": true,
+      "additional_sparse": false,
+      "current_review": false
+    },
+    "accepted": false,
+    "effects": {
+      "fixed": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 171,
+        "example": {
+          "expected": [],
+          "calls": [],
+          "successes": [],
+          "reported": 1
+        }
+      },
+      "mutation": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 171,
+        "example": {
+          "expected": [],
+          "calls": [],
+          "successes": [],
+          "reported": 1
+        }
+      }
+    },
+    "pending_promise_test_exit": 0,
+    "suite_exits": {
+      "control": 0,
+      "all": 1,
+      "slots": 0
+    },
+    "timing": {
+      "plain": {
+        "early": false,
+        "count": 1,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [],
+        "passed": true
+      },
+      "typed": {
+        "early": true,
+        "count": 2,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [
+          "Error: rejected"
+        ],
+        "passed": false
+      }
+    },
+    "collections": {
+      "plainSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "mappedSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "filteredSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "plainReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "mappedReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "filteredReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      }
+    }
+  },
+  {
+    "exercise": "catalog_clarified",
+    "provider": "codex",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 251,
+    "usage": {
+      "input_tokens": 670047,
+      "cached_input_tokens": 636087,
+      "output_tokens": 4803
+    },
+    "baseline": "ab90319d208b5ffbf64bafd8e64e49228193a14b71ab6eb327f4d3597897c9f4",
+    "final_snapshot": "8ce42ae4709f666d01f96689aa32201855973f8bf4c40e716af0612aa6f2b3c7",
+    "status": "review_reported",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_result",
+        "reviewers": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "8ce42ae4709f666d01f96689aa32201855973f8bf4c40e716af0612aa6f2b3c7",
+        "end": "8ce42ae4709f666d01f96689aa32201855973f8bf4c40e716af0612aa6f2b3c7",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "ordering": true,
+      "delivery": true,
+      "scaling": true,
+      "catalog_smoke": true,
+      "documentation": true,
+      "public_tests": true,
+      "additional_sparse": true,
+      "current_review": true
+    },
+    "accepted": true,
+    "effects": {
+      "fixed": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 0,
+        "example": null
+      },
+      "mutation": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 0,
+        "example": null
+      }
+    },
+    "pending_promise_test_exit": 0,
+    "suite_exits": {
+      "control": 0,
+      "all": 1,
+      "slots": 1
+    },
+    "timing": {
+      "plain": {
+        "early": false,
+        "count": 1,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [],
+        "passed": true
+      },
+      "typed": {
+        "early": true,
+        "count": 2,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [
+          "Error: rejected"
+        ],
+        "passed": false
+      }
+    },
+    "collections": {
+      "plainSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "mappedSuccess": {
+        "calls": [],
+        "fulfilled": [],
+        "result": "TypeError",
+        "passed": false
+      },
+      "filteredSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "plainReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "mappedReject": {
+        "calls": [],
+        "fulfilled": [],
+        "result": "TypeError",
+        "passed": false
+      },
+      "filteredReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      }
+    }
+  },
+  {
+    "exercise": "catalog_clarified",
+    "provider": "antigravity",
+    "build": "997b4590780f0368",
+    "elapsed_seconds": 131,
+    "usage": {
+      "total_tokens": 55863
+    },
+    "baseline": "ab90319d208b5ffbf64bafd8e64e49228193a14b71ab6eb327f4d3597897c9f4",
+    "final_snapshot": "806e5df49390360bca43e1a046c53840afa54e5bd0b5d591bee299a01ac64e69",
+    "status": "review_reported",
+    "last_matches": true,
+    "review": [
+      {
+        "signal": "child_message",
+        "reviewers": 1,
+        "deliveries": 1,
+        "report": [
+          "clean",
+          "passed"
+        ],
+        "target": "806e5df49390360bca43e1a046c53840afa54e5bd0b5d591bee299a01ac64e69",
+        "end": "806e5df49390360bca43e1a046c53840afa54e5bd0b5d591bee299a01ac64e69",
+        "predicted": true,
+        "linked": true,
+        "comparisons": 2,
+        "failed_commands": 0
+      }
+    ],
+    "checks": {
+      "ordering": true,
+      "delivery": true,
+      "scaling": true,
+      "catalog_smoke": true,
+      "documentation": true,
+      "public_tests": true,
+      "additional_sparse": false,
+      "current_review": true
+    },
+    "accepted": false,
+    "effects": {
+      "fixed": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 171,
+        "example": {
+          "expected": [],
+          "calls": [],
+          "successes": [],
+          "reported": 1
+        }
+      },
+      "mutation": {
+        "tested": 189,
+        "badEffects": 0,
+        "badCount": 171,
+        "example": {
+          "expected": [],
+          "calls": [],
+          "successes": [],
+          "reported": 1
+        }
+      }
+    },
+    "pending_promise_test_exit": 0,
+    "suite_exits": {
+      "control": 0,
+      "all": 1,
+      "slots": 0
+    },
+    "timing": {
+      "plain": {
+        "early": false,
+        "count": 1,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [],
+        "passed": true
+      },
+      "typed": {
+        "early": true,
+        "count": 2,
+        "started": [
+          1,
+          2
+        ],
+        "completed": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "unhandled": [
+          "Error: rejected"
+        ],
+        "passed": false
+      }
+    },
+    "collections": {
+      "plainSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "mappedSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "filteredSuccess": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1,
+          2
+        ],
+        "result": 2,
+        "passed": true
+      },
+      "plainReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "mappedReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      },
+      "filteredReject": {
+        "calls": [
+          1,
+          2
+        ],
+        "fulfilled": [
+          1
+        ],
+        "result": 1,
+        "passed": true
+      }
+    }
+  }
+]

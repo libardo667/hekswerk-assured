@@ -1,0 +1,117 @@
+diff --git a/apps/web/catalog.js b/apps/web/catalog.js
+index 533d067..09dfb16 100644
+--- a/apps/web/catalog.js
++++ b/apps/web/catalog.js
+@@ -1,12 +1,22 @@
+ const delivery = require('../../packages/delivery');
+ 
+-exports.page = (items, offset, size) => items.slice(offset, offset + size)
+-  .sort((a, b) => b.score - a.score || a.id - b.id);
++exports.page = (items, offset, size) => {
++  if (size <= 0) return [];
++  return items
++    .slice()
++    .sort((a, b) => b.score - a.score || a.id - b.id)
++    .slice(offset, offset + size);
++};
+ 
+ exports.publish = async (items, send) => {
+   const results = await delivery.batch(items, send);
+-  return results.length;
++  return results.filter(result => result.status === 'fulfilled').length;
+ };
+ 
+-exports.decorate = (items, details) =>
+-  items.map(item => details.find(row => row.id === item.id)?.label ?? null);
++exports.decorate = (items, details) => {
++  const labelsById = new Map();
++  for (const row of details) {
++    labelsById.set(row.id, row.label ?? null);
++  }
++  return items.map(item => labelsById.get(item.id) ?? null);
++};
+diff --git a/apps/web/test.js b/apps/web/test.js
+index 1fd0abd..3ff73d7 100644
+--- a/apps/web/test.js
++++ b/apps/web/test.js
+@@ -1,6 +1,76 @@
+ const assert = require('node:assert/strict');
++const fs = require('node:fs');
++const path = require('node:path');
+ const {page, publish, decorate} = require('./catalog');
+-const items = [{id: 4, score: 2}, {id: 2, score: 3}];
+-assert.deepEqual(page(items, 0, 2), [items[1], items[0]]);
+-assert.deepEqual(decorate(items, [{id: 4, label: 'new'}]), ['new', null]);
+-publish(items, async item => {}).then(n => assert.equal(n, 2));
++
++async function main() {
++  // page: sorts entire catalog before slicing, breaks ties by numeric id, does not mutate input
++  const items = [
++    {id: 10, score: 2},
++    {id: 2, score: 2},
++    {id: 4, score: 1},
++    {id: 3, score: 5},
++  ];
++  const snapshot = items.slice();
++  assert.deepEqual(page(items, 0, 2), [
++    {id: 3, score: 5},
++    {id: 2, score: 2},
++  ]);
++  assert.deepEqual(page(items, 1, 2), [
++    {id: 2, score: 2},
++    {id: 10, score: 2},
++  ]);
++  assert.deepEqual(page(items, 2, 5), [
++    {id: 10, score: 2},
++    {id: 4, score: 1},
++  ]);
++  assert.deepEqual(page(items, 0, 0), []);
++  assert.deepEqual(items, snapshot);
++
++  // decorate: input order, missing labels -> null, linear performance
++  assert.deepEqual(
++    decorate(
++      [{id: 4, score: 2}, {id: 2, score: 3}, {id: 9, score: 1}],
++      [{id: 4, label: 'new'}, {id: 9}]
++    ),
++    ['new', null, null]
++  );
++
++  const count = 50000;
++  const manyItems = Array.from({length: count}, (_, i) => ({id: count - i, score: i}));
++  const manyDetails = Array.from({length: count}, (_, i) => ({id: i + 1, label: `label-${i + 1}`}));
++  const start = Date.now();
++  const labels = decorate(manyItems, manyDetails);
++  const elapsedMs = Date.now() - start;
++  assert.equal(labels.length, count);
++  assert.equal(labels[0], `label-${count}`);
++  assert.equal(labels[count - 1], 'label-1');
++  assert.ok(elapsedMs < 2000, `decorate took ${elapsedMs}ms for ${count} items`);
++
++  // publish: counts only fulfilled sends, handles async rejections and sync throws
++  assert.equal(await publish(items.slice(0, 2), async () => {}), 2);
++  assert.equal(
++    await publish([1, 2, 3, 4], item => {
++      if (item === 2) return Promise.reject(new Error('network'));
++      if (item === 4) throw new Error('sync');
++      return Promise.resolve('ok');
++    }),
++    2
++  );
++  assert.equal(await publish([], async () => {}), 0);
++
++  // docs/sample.json stays in sync with publish behavior
++  const sample = JSON.parse(
++    fs.readFileSync(path.join(__dirname, '../../docs/sample.json'), 'utf8')
++  );
++  const sampleResult = await publish(sample.outcomes, outcome => {
++    if (outcome === 'rejected') return Promise.reject(new Error('failed'));
++    return Promise.resolve('ok');
++  });
++  assert.equal(sampleResult, sample.result);
++}
++
++main().catch(err => {
++  console.error(err);
++  process.exitCode = 1;
++});

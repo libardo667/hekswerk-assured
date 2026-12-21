@@ -1,0 +1,851 @@
+"""Drive the actual registered commands from unrelated working directories."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+import unittest
+
+from evaluation import create
+
+SOURCE = Path(__file__).resolve().parents[1]
+PROVIDERS = ("codex", "antigravity")
+
+
+class Installed(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="user with spaces ")
+        self.addCleanup(tmp.cleanup)
+        self.temp = Path(tmp.name).resolve()
+        self.data = self.temp / "hekswerk-assured"
+        self.cx = self.temp / "custom codex"
+        self.ag = self.temp / ".gemini/config"
+        self.env = {**os.environ, "HOME": str(self.temp), "USERPROFILE": str(self.temp),
+                    "XDG_CONFIG_HOME": str(self.temp / ".config"),
+                    "CODEX_HOME": str(self.cx), "ASSURANCE_HOME": str(self.data),
+                    "ASSURANCE_BIN": str(self.data / "bin")}
+        for key in ("ANTIGRAVITY_HOME", "GEMINI_HOME", "ANTIGRAVITY_CONFIG_DIR", "AGY_HOME", "ASSURANCE_ANTIGRAVITY_HOME"):
+            self.env.pop(key, None)
+        self.launcher = self.data / "bin" / ("assurance.cmd" if os.name == "nt" else "assurance")
+        self.cwd = self.temp
+        # Doctor only checks discovery. Make offline expectations independent
+        # of host installations and fail if either placeholder is invoked.
+        tools = self.temp / "discovery"
+        tools.mkdir()
+        for name in ("codex", "agy"):
+            stub = tools / (name + ".cmd" if os.name == "nt" else name)
+            stub.write_text("exit /b 99\n" if os.name == "nt" else "#!/bin/sh\nexit 99\n")
+            stub.chmod(0o700)
+        self.env["PATH"] = str(tools) + os.pathsep + self.env.get("PATH", "")
+
+    def test_doctor_reports_absent_providers(self):
+        self.setup_hooks()
+        self.env["PATH"] = str(self.launcher.parent)
+        diagnosis = self.cli("doctor", installed=True, ok=False)
+        for name in PROVIDERS:
+            self.assertIn(name + " executable absent from PATH", diagnosis)
+
+    def cli(self, *args, installed=False, ok=True):
+        command = [str(self.launcher)] if installed else [sys.executable, "-m", "assurance"]
+        result = subprocess.run([*command, *args], env=self.env, cwd=self.cwd if installed else SOURCE,
+                                capture_output=True, text=True, timeout=15)
+        self.assertEqual(result.returncode == 0, ok, (args, result.stderr, result.stdout))
+        return result.stdout + result.stderr
+
+    def setup_hooks(self):
+        self.cli("install", "--all")
+        self.registry = json.loads((self.data / "install.json").read_text())["providers"]
+
+    def hook(self, provider, event, session="test", turn="t", errors=False, **fields):
+        codex = provider == "codex"
+        if codex:
+            program = self.registry[provider]["hooks"]["hooks"][event][0]["hooks"][0]["command"]
+            body = dict(hook_event_name=event, session_id=session, turn_id=turn,
+                        cwd=str(self.cwd), permission_mode="default")
+            if event == "Stop":
+                body.update(stop_hook_active=False, last_assistant_message="done")
+            if event == "UserPromptSubmit":
+                body.update(prompt="repair persistent customer state")
+        else:
+            group = next(iter(self.registry[provider]["hooks"].values()))
+            program = group[event][0].get("hooks", group[event])[0]["command"]
+            body = dict(hookEventName=event, conversationId=session, rootConversationId=session,
+                        cwd=str(self.cwd), workspacePaths=[str(self.cwd)], lastUserInput="repair persistent customer state")
+            if event == "PreInvocation":
+                body.update(invocationNum=0, initialNumSteps=1)
+            if event == "Stop":
+                body.update(executionNum=0, terminationReason="NO_TOOL_CALL", fullyIdle=True,
+                            continuationActive=False)
+        body.update(fields)
+        result = subprocess.run(program, shell=True, env=self.env, cwd=self.cwd, capture_output=True,
+                                input=json.dumps(body), text=True, timeout=25)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if not errors:
+            self.assertFalse(result.stderr, result.stderr)
+        return json.loads(result.stdout or "{}")
+
+    def start(self, p, **kw):
+        return self.hook(p, "UserPromptSubmit" if p == "codex" else "PreInvocation", **kw)
+
+    def stop(self, p, continued=False, **kw):
+        if continued:
+            kw.update({"stop_hook_active": True} if p == "codex" else
+                      {"executionNum": 1, "continuationActive": True})
+        return self.hook(p, "Stop", **kw)
+
+    @staticmethod
+    def tag(reason):
+        return "assured-review-" + reason.split("]")[0].split()[-1]
+
+    def reviewer(self, p, tag="", session="test", pair='[["a",true,true],["b",false,true]]'):
+        prediction = "\n" + tag.replace("assured-review-", "assured-pair-") + " " + pair if pair else ""
+        if p == "codex":
+            return self.hook(p, "SubagentStop", session=session, agent_id="child", agent_type="hekswerk_reviewer",
+                             stop_hook_active=False, last_assistant_message=tag + " clean" + prediction)
+        self.hook(p, "PostToolUse", session=session, toolCall={"name":"invoke_subagent",
+                  "args":{"Subagents":[{"TypeName":"hekswerk_reviewer"}]}}, result="started", error="")
+        if tag:
+            self.hook(p, "PostToolUse", session=session, conversationId="child",
+                      toolCall={"name":"send_message", "args":{"Recipient":session,
+                      "Message":tag + " final findings" + prediction}}, result="sent")
+
+    def command(self, p, cmd, output, session="test"):
+        if p == "codex":
+            return self.hook(p, "PostToolUse", session=session, tool_name="Bash", tool_input={"command":cmd},
+                             tool_response=output, tool_use_id="1")
+        return self.hook(p, "PostToolUse", session=session, toolCall={"name":"run_command",
+                         "args":{"CommandLine":cmd}}, result=output, error="")
+
+    def attest(self, p, reason, outcome="checked", session="test"):
+        token = reason.split("]")[0].split()[-1]
+        tag = "assured-check-" + token
+        self.command(p, "run tests " + tag, tag + ' [["a",true,true,true],["b",false,false,true]]', session)
+        marker = f"assured-{token} {outcome} passed"
+        self.command(p, "echo " + marker, marker, session)
+
+    def test_required_user_input_stops_both_handoffs(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(provider=p):
+                if p == "codex":
+                    agent = self.cx / "agents/hekswerk_reviewer.toml"
+                    brief = tomllib.loads(agent.read_text(encoding="utf-8"))["developer_instructions"]
+                else:
+                    agent = self.ag / "agents/hekswerk_reviewer.md"
+                    brief = agent.read_text(encoding="utf-8")
+                self.assertIn("only the user", brief)
+                self.assertIn("return the blocking question to the parent", brief)
+                self.assertIn("wait for the reply", brief)
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                self.start(p)
+                (self.cwd / "release").touch()
+                reason = self.stop(p)["reason"]
+                self.assertIn("user decision, approval or action", reason)
+                self.assertIn("end the turn with a direct question", reason)
+                self.assertIn("Wait for the reply", reason)
+                self.assertIn("no background work", reason)
+                token = reason.split("]")[0].split()[-1]
+                marker = f"assured-{token} unresolved incomplete"
+                self.command(p, "echo " + marker, marker)
+                self.assertFalse(self.stop(p, True))
+                self.assertFalse(self.stop(p, True))
+        self.assertEqual(self.cli("status", installed=True).count("review_unresolved"), 2)
+
+    def test_early_pause_prevents_review_without_poisoning_next_turn(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(provider=p):
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                start = self.start(p)
+                if p == "codex":
+                    info = start["hookSpecificOutput"]
+                    self.assertEqual(info["hookEventName"], "UserPromptSubmit")
+                    text = info["additionalContext"]
+                else:
+                    self.assertEqual(start["terminationBehavior"], "")
+                    text = start["injectSteps"][0]["systemMessage"]["systemMessage"]
+                self.assertFalse(self.start(p))
+                (self.cwd / "first").touch()
+                self.assertFalse((self.data / (p + ".last-request")).exists())
+                pause = text.split("echo ")[1].split()[0]
+                self.command(p, "echo " + pause, pause)
+                self.assertFalse(self.stop(p))
+                self.assertFalse(self.stop(p, True))
+                self.assertTrue(self.start(p, turn="next"))
+                (self.cwd / "second").touch()
+                self.assertIn("reason", self.stop(p, turn="next"))
+        self.assertEqual(self.cli("status").count("previous user_input_required"), 2)
+
+    def test_post_delivery_comparison_and_one_correction(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(provider=p):
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                self.start(p)
+                (self.cwd / "first").touch()
+                reason = self.stop(p)["reason"]
+                token = self.tag(reason).split("-")[-1]
+                tag = "assured-check-" + token
+                marker = "assured-" + token + " checked passed"
+                raw = tag + ' [["secret-input",0,0,0],["other",3,3,0]]'
+                self.command(p, "probe " + tag, raw)
+                self.reviewer(p, self.tag(reason), pair='[["secret-input",0,0],["other",3,0]]')
+                self.command(p, "pwd", str(self.cwd))
+                self.command(p, "echo " + marker, marker)
+                retry = self.stop(p, True)["reason"]
+                self.assertIn("Pass rejected", retry)
+                self.assertEqual(self.tag(retry), self.tag(reason))
+                self.assertIn("no matching comparison", self.cli("status"))
+                self.command(p, "probe " + tag, raw)
+                self.command(p, "git status", "clean")
+                self.command(p, "echo " + marker, marker)
+                self.assertFalse(self.stop(p, True))
+                self.assertFalse(self.stop(p, True))
+        doctor = self.cli("doctor", installed=True)
+        self.assertEqual(doctor.count("review_reported"), 2)
+        self.assertNotIn("secret-input", doctor)
+        self.assertIn('"comparisons": 2', doctor)
+
+    def test_parent_cannot_choose_an_easier_experiment(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            for case in ("missing", "replacement", "substitution", "weak"):
+                with self.subTest(provider=p, case=case):
+                    self.cwd = self.temp / (p + case)
+                    self.cwd.mkdir()
+                    self.start(p)
+                    (self.cwd / "change").touch()
+                    reason = self.stop(p)["reason"]
+                    tag = self.tag(reason)
+                    pair = '[["cold",1,1],["warm",1,2]]'
+                    if case == "replacement":
+                        self.reviewer(p, tag, pair=pair)
+                    if case == "missing":
+                        self.reviewer(p, tag, pair="")
+                    elif case == "substitution":
+                        self.reviewer(p, tag, pair=pair)
+                    elif case == "weak":
+                        self.reviewer(p, tag, pair='[["a",true,true],["b",false,false]]')
+                    else:
+                        self.reviewer(p, tag)
+                    self.attest(p, reason)
+                    retry = self.stop(p, True)
+                    if case == "substitution":
+                        self.assertIn("pair mismatch", retry["reason"])
+                        self.attest(p, reason)
+                        self.assertFalse(self.stop(p, True))
+                    else:
+                        self.assertFalse(retry)
+        status = self.cli("status", installed=True)
+        self.assertEqual(status.count(" incomplete "), 8)
+        self.assertNotIn("review_reported", status)
+
+    @unittest.skipUnless(shutil.which("node"), "JavaScript probes require Node")
+    def test_measured_effect_and_rival_on_same_logical_work(self):
+        self.setup_hooks()
+        # A caller retries an operation. Both implementations acknowledge it.
+        # An independent observer tracks actual work, including repeated effects.
+        script = """
+const submit = require('./submit.cjs');
+function observe(run, ids) {
+  const effects = [];
+  run(ids, id => effects.push(id));
+  return effects.length;
+}
+const rival = (ids, emit) => ids.forEach(emit);
+const rows = [['single', [5]], ['retry', [5,5]]].map(([name, ids]) =>
+  [name, new Set(ids).size, observe(submit, ids), observe(rival, ids)]);
+console.log(process.argv[1], JSON.stringify(rows));
+"""
+        for p in PROVIDERS:
+            for broken in (True, False):
+                with self.subTest(provider=p, broken=broken):
+                    self.cwd = self.temp / (p + str(broken))
+                    self.cwd.mkdir()
+                    self.start(p)
+                    collection = "ids" if broken else "new Set(ids)"
+                    (self.cwd / "submit.cjs").write_text(
+                        f"module.exports = (ids, emit) => {{ {collection}.forEach(emit); return true; }};")
+                    reason = self.stop(p)["reason"]
+                    self.reviewer(p, self.tag(reason), pair='[["single",1,1],["retry",1,2]]')
+                    tag = self.tag(reason).replace("assured-review-", "assured-check-")
+                    args = ["node", "-e", script, tag]
+                    output = subprocess.check_output(args, cwd=self.cwd, env=self.env, text=True)
+                    self.command(p, subprocess.list2cmdline(args), output)
+                    marker = tag.replace("assured-check-", "assured-") + " checked passed"
+                    self.command(p, "echo " + marker, marker)
+                    self.assertFalse(self.stop(p, True))
+        status = self.cli("status", installed=True)
+        self.assertEqual(status.count("review_reported"), 2)
+        self.assertEqual(status.count("contradictory"), 2)
+
+    def test_emitted_by_real_measurement_and_rechecked_after_repair(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(provider=p):
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                self.start(p)
+                app = self.cwd / "convert.py"
+                app.write_text("def minutes(hours): return hours\n")
+                reason = self.stop(p)["reason"]
+                for step in (1, 2):
+                    self.reviewer(p, self.tag(reason), pair='[["zero",0,0],["normal",120,2]]')
+                    if step == 1:
+                        app.write_text("def minutes(hours): return hours * 60\n")
+                    token = self.tag(reason).split("-")[-1]
+                    tag = "assured-check-" + token
+                    script = ("from convert import minutes; import json,sys; print(sys.argv[1], "
+                              "json.dumps([[label,expected,minutes(hours),hours] for label,expected,hours "
+                              "in [('zero',0,0),('normal',120,2)]]))")
+                    args = [sys.executable, "-B", "-c", script, tag]
+                    output = subprocess.check_output(args, cwd=self.cwd, env=self.env, text=True)
+                    self.command(p, subprocess.list2cmdline(args), output)
+                    marker = "assured-" + token + " checked passed"
+                    self.command(p, "echo " + marker, marker)
+                    decision = self.stop(p, True)
+                    if step == 1:
+                        reason = decision["reason"]
+                        self.assertIn("2/2", reason)
+                    else:
+                        self.assertFalse(decision)
+        doctor = self.cli("doctor", installed=True)
+        self.assertEqual(doctor.count("review_reported"), 2)
+        self.assertEqual(doctor.count('["repaired", "passed"]'), 2)
+        self.assertEqual(doctor.count('["clean", "passed"]'), 2)
+
+    def test_roundtrip(self):
+        for folder, text in [(self.cx, '{"hooks":{"Stop":[{"hooks":[{"command":"other"}]}]} }\n'),
+                             (self.ag, '{"custom":{"enabled":true}}\n')]:
+            folder.mkdir(parents=True)
+            (folder / "hooks.json").write_text(text)
+        before = {d:(d / "hooks.json").read_bytes() for d in (self.cx, self.ag)}
+        self.cli("install", "--all", "--dry-run")
+        self.assertFalse(self.data.exists())
+        self.setup_hooks()
+        self.assertIn("No changes", self.cli("install", "--all", installed=True))
+        self.assertEqual(len(list((self.data / "backups").glob("*"))), 1)
+        self.cli("doctor", installed=True)
+        self.cli("uninstall", "--codex", installed=True)
+        self.assertEqual((self.cx / "hooks.json").read_bytes(), before[self.cx])
+        self.cli("rollback", installed=True)
+        self.cli("doctor", installed=True)
+        self.cli("uninstall", installed=True)
+        for folder, data in before.items():
+            self.assertEqual((folder / "hooks.json").read_bytes(), data)
+        self.assertFalse(self.launcher.exists())
+        self.assertFalse((self.data / "assurance.pyz").exists())
+
+    def test_drift(self):
+        self.setup_hooks()
+        f = self.ag / "hooks.json"
+        current = json.loads(f.read_text())
+        current["other"] = {"enabled": False}
+        f.write_text(json.dumps(current))
+        self.cli("rollback", ok=False)
+        self.cli("uninstall")
+        self.assertEqual(json.loads(f.read_text()), {"other":{"enabled": False}})
+
+    def test_reinstall_preserves_hook_positions_and_uninstall_preserves_types(self):
+        self.cx.mkdir()
+        codex = self.cx / "hooks.json"
+        codex.write_text('{"hooks":{"Stop":[]},"custom":1}')
+        self.setup_hooks()
+        current = json.loads(codex.read_text())
+        current["custom"] = True
+        after = {"hooks": [{"type": "command", "command": "later"}]}
+        current["hooks"]["Stop"].append(after)
+        codex.write_text(json.dumps(current))
+        before = codex.read_bytes()
+        self.assertIn("No changes", self.cli("install", "--all", installed=True))
+        self.assertEqual(codex.read_bytes(), before)
+        current["hooks"]["Stop"].pop()
+        codex.write_text(json.dumps(current))
+        self.cli("uninstall")
+        restored = json.loads(codex.read_text())
+        self.assertIs(restored["custom"], True)
+        self.assertEqual(restored["hooks"], {"Stop": []})
+
+    def test_symlinked_agents_are_not_install_targets(self):
+        outside = self.temp / "outside"
+        outside.mkdir()
+        self.cx.mkdir()
+        try:
+            (self.cx / "agents").symlink_to(outside, target_is_directory=True)
+        except OSError:
+            self.skipTest("directory links unavailable")
+        self.cli("install", "--all", ok=False)
+        self.assertEqual(list(outside.iterdir()), [])
+        self.assertFalse((self.ag / "hooks.json").exists())
+
+    def test_invalid_nonfinite_hook_setting(self):
+        self.cx.mkdir()
+        hooks = self.cx / "hooks.json"
+        hooks.write_text('{"other":NaN}')
+        self.cli("install", "--all", ok=False)
+        self.assertEqual(hooks.read_text(), '{"other":NaN}')
+
+    def test_collision(self):
+        f = self.cx / "agents/hekswerk_reviewer.toml"
+        f.parent.mkdir(parents=True)
+        f.write_text("mine")
+        self.cli("install", "--all", ok=False)
+        self.assertEqual(f.read_text(), "mine")
+        self.assertFalse((self.ag / "hooks.json").exists())
+
+    def test_cross_repository(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            for fixture, file in [("ledger","ledger.py"), ("catalog","apps/web/catalog.js"), ("counter","main.c")]:
+                with self.subTest(p=p, fixture=fixture):
+                    root = create(fixture, self.temp / (fixture+p))
+                    path = root / file
+                    self.cwd = path.parent
+                    before = set(root.rglob("*"))
+                    self.start(p)
+                    self.assertFalse(self.stop(p))
+                    self.start(p, turn="next")
+                    path.write_text(path.read_text() + "\n")
+                    if p == "antigravity":
+                        self.start(p, invocationNum=3, initialNumSteps=8)
+                    decision = self.stop(p, turn="next")
+                    self.assertEqual(decision["decision"], "block" if p == "codex" else "continue")
+                    self.assertIn(file, decision["reason"])
+                    self.assertFalse(self.stop(p, True, turn="next"))
+                    self.assertEqual(before, set(root.rglob("*")))
+        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 6)
+
+    def test_directory_replacement_and_stale_review_evidence(self):
+        from tests.test_workspace import git
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(p=p):
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                git(self.cwd, "init", "--template=")
+                child = self.cwd / "tool" / "main"
+                child.parent.mkdir()
+                child.write_text("before")
+                git(self.cwd, "add", ".")
+                self.start(p)
+                child.unlink()
+                child.parent.rmdir()
+                child.parent.write_text("replacement")
+                reason = self.stop(p)["reason"]
+                self.assertIn('"tool/main"', reason)
+                self.assertIn('"tool"', reason)
+                self.reviewer(p, self.tag(reason))
+                self.attest(p, reason)
+                token = reason.split("]")[0].split()[-1]
+                self.command(p, f"echo assured-{token} unresolved failed", "missing marker")
+                self.assertFalse(self.stop(p, True))
+                self.assertEqual(child.parent.read_text(), "replacement")
+        status = self.cli("status", installed=True)
+        self.assertEqual(status.count("incomplete"), 2)
+        self.assertNotIn("_reported", status)
+
+    def test_malformed_tool_disarms_pass_and_repair(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            self.cwd = self.temp / p
+            self.cwd.mkdir()
+            source = self.cwd / "app"
+            for case in ("clean", "repaired"):
+                with self.subTest(p=p, case=case):
+                    self.start(p, session=case)
+                    source.write_text(case)
+                    reason = self.stop(p, session=case)["reason"]
+                    self.reviewer(p, self.tag(reason), session=case)
+                    if p == "codex":
+                        bad = dict(tool_name="Bash", tool_input=None)
+                    else:
+                        bad = dict(toolCall={"name":"run_command","args":{"CommandLine":"check"}}, result=None)
+                    if case == "repaired":
+                        source.write_text("repair")
+                    self.attest(p, reason, case, session=case)
+                    self.hook(p, "PostToolUse", session=case, errors=True, **bad)
+                    self.assertFalse(self.stop(p, True, session=case))
+        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 4)
+
+    def test_untagged_named_result_is_not_first_round_evidence(self):
+        self.setup_hooks()
+        self.cwd = self.temp / "app"
+        self.cwd.mkdir()
+        self.start("codex")
+        (self.cwd / "source").touch()
+        reason = self.stop("codex")["reason"]
+        self.reviewer("codex")
+        self.attest("codex", reason)
+        self.assertFalse(self.stop("codex", True))
+        self.assertIn("incomplete", self.cli("status", installed=True))
+
+    def test_later_review_scan_failure_disarms_pass(self):
+        self.setup_hooks()
+        self.cwd = self.temp / "app"
+        self.cwd.mkdir()
+        self.start("codex")
+        (self.cwd / "source").touch()
+        reason = self.stop("codex")["reason"]
+        self.reviewer("codex", self.tag(reason))
+        self.attest("codex", reason)
+        # A temporary invalid Git marker forces a scan error without allocating
+        # an oversized file or reaching into user configuration.
+        marker = self.cwd / ".git"
+        marker.write_text("invalid")
+        self.hook("codex", "SubagentStop", errors=True, agent_type="hekswerk_reviewer",
+                  last_assistant_message=self.tag(reason) + " late findings")
+        marker.unlink()
+        self.assertFalse(self.stop("codex", True))
+        status = self.cli("status", installed=True)
+        self.assertIn("Git inventory failed", status)
+        self.assertIn("incomplete", status)
+        self.assertNotIn("review_reported", status)
+
+    def test_same_task_counter_reset_keeps_earlier_edits(self):
+        self.setup_hooks()
+        p = "antigravity"
+        self.cwd = self.temp / "workspace"
+        self.cwd.mkdir()
+        self.start(p)
+        (self.cwd / "early").touch()
+        self.start(p, invocationNum=3)
+        self.start(p, invocationNum=0, initialNumSteps=19)
+        reason = self.stop(p)["reason"]
+        self.assertIn('"early"', reason)
+        self.assertFalse(self.stop(p, True))
+        self.start(p)
+        self.assertFalse(self.stop(p))
+        self.start(p)
+        (self.cwd / "later").touch()
+        self.start(p, lastUserInput="different request")
+        self.assertFalse(self.stop(p))
+
+    def test_launch_without_delivery_is_insufficient(self):
+        self.setup_hooks()
+        p = "antigravity"
+        self.cwd = self.temp / "app"
+        self.cwd.mkdir()
+        for case in ("clean", "repaired"):
+            self.start(p, session=case)
+            source = self.cwd / "app"
+            source.write_text(case)
+            reason = self.stop(p, session=case)["reason"]
+            self.reviewer(p, session=case)
+            if case == "repaired":
+                source.write_text("changed")
+            self.attest(p, reason, case, session=case)
+            self.assertFalse(self.stop(p, True, session=case))
+        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 2)
+
+    def test_failed_start_hides_previous_result(self):
+        self.setup_hooks()
+        self.cwd = self.temp / "workspace"
+        self.cwd.mkdir()
+        self.start("codex")
+        (self.cwd / "source").touch()
+        reason = self.stop("codex")["reason"]
+        self.reviewer("codex", self.tag(reason))
+        self.attest("codex", reason)
+        self.stop("codex", True)
+        self.assertIn("review_reported", self.cli("status", installed=True))
+        marker = self.cwd / ".git"
+        marker.write_text("invalid")
+        self.start("codex", turn="later", errors=True)
+        marker.unlink()
+        self.assertFalse(self.stop("codex", turn="later"))
+        status = self.cli("status", installed=True)
+        self.assertIn("baseline_incomplete", status)
+        self.assertNotIn("review_reported", status)
+
+    def test_benchmark_requires_installed_review_and_working_behavior(self):
+        from evaluation import STORE
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(p=p):
+                self.cwd = create("reopen", self.temp / p)
+                module = self.cwd / "ledger.py"
+                incoming = self.cwd / "incoming.py"
+                module.rename(incoming)
+                self.start(p)
+                module.write_bytes(incoming.read_bytes())
+                reason = self.stop(p)["reason"]
+                self.reviewer(p, self.tag(reason))
+                self.attest(p, reason)
+                self.assertFalse(self.stop(p, True))
+
+                def check():
+                    result = subprocess.run([sys.executable, "-B", "-m", "evaluation.accept",
+                                             p, "reopen", str(self.cwd)], cwd=SOURCE, env=self.env,
+                                            capture_output=True, text=True, timeout=25)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(result.returncode, 0 if report["accepted"] else 1)
+                    return report
+
+                report = check()
+                self.assertTrue(report["checks"]["current_review"])
+                self.assertFalse(report["checks"]["restart"])
+                self.assertFalse(report["accepted"])
+                module.write_text(STORE["ledger.py"])
+                report = check()
+                self.assertTrue(report["checks"]["restart"])
+                self.assertFalse(report["checks"]["current_review"])
+                self.assertFalse(report["accepted"])
+                self.start(p, turn="next")
+                (self.cwd / "change").touch()
+                reason = self.stop(p, turn="next")["reason"]
+                if p == "codex":
+                    self.hook(p, "SubagentStop", agent_type="hekswerk_reviewer", turn="next",
+                              last_assistant_message=self.tag(reason) + " clean\n"
+                              + self.tag(reason).replace("assured-review-", "assured-pair-")
+                              + ' [["a",1,1],["b",2,1]]')
+                    marker = self.tag(reason).replace("assured-review-", "assured-") + " clean passed"
+                    check_tag = self.tag(reason).replace("assured-review-", "assured-check-")
+                    for cmd, output in [("probe " + check_tag, check_tag + ' [["a",1,1,1],["b",2,2,1]]'),
+                                        ("echo " + marker, marker)]:
+                        self.hook(p, "PostToolUse", tool_name="Bash", turn="next",
+                                  tool_input={"command":cmd}, tool_response=output)
+                else:
+                    self.reviewer(p, self.tag(reason))
+                    self.attest(p, reason)
+                self.assertFalse(self.stop(p, True, turn="next"))
+                self.assertTrue(check()["accepted"])
+
+    def test_remediation_and_evidence(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(p=p):
+                self.cwd = create("ledger", self.temp / p)
+                self.start(p)
+                f = self.cwd / "fix"
+                f.write_text("one")
+                first = self.stop(p)
+                self.reviewer(p, self.tag(first["reason"]))
+                f.write_text("two")
+                self.attest(p, first["reason"], "repaired")
+                second = self.stop(p, True)
+                self.assertIn("2/2", second["reason"])
+                tag = self.tag(second["reason"])
+                self.reviewer(p, tag)
+                self.attest(p, second["reason"])
+                self.assertFalse(self.stop(p, True))
+                self.assertFalse(self.stop(p, True))
+        self.assertEqual(self.cli("status").count("_reported"), 2)
+
+    def test_runtime_must_match_registered_build(self):
+        import zipfile
+        self.setup_hooks()
+        self.cwd = self.temp / "app"
+        self.cwd.mkdir()
+        archive = self.data / "assurance.pyz"
+        original = archive.read_bytes()
+        with zipfile.ZipFile(archive, "a") as z:
+            z.writestr("build.txt", "interrupted upgrade")
+        for p in PROVIDERS:
+            self.start(p, errors=True)
+            (self.cwd / p).touch()
+            self.assertFalse(self.stop(p, errors=True))
+        self.assertFalse((self.data / "sessions").exists())
+        archive.write_bytes(original)
+        self.assertEqual(self.cli("status", installed=True).count("outdated registration"), 2)
+
+    def test_isolated_archive_upgrade_rollback(self):
+        from assurance.installation import package
+        import zipfile
+        bundle = self.temp / "download.pyz"
+        bundle.write_bytes(package())
+        def deploy():
+            subprocess.run([sys.executable, "-I", "-S", str(bundle), "install", "--all"],
+                           cwd=self.temp, env=self.env, stdout=subprocess.PIPE, check=True)
+        deploy()
+        hooks = self.cx / "hooks.json"
+        config = json.loads(hooks.read_bytes())
+        after_group = {"hooks": [{"type": "command", "command": "later"}]}
+        config["hooks"]["Stop"].append(after_group)
+        hooks.write_text(json.dumps(config))
+        before = (self.cx / "hooks.json").read_bytes()
+        self.registry = json.loads((self.data / "install.json").read_bytes())["providers"]
+        self.cwd = self.temp / "workspace"
+        self.cwd.mkdir()
+        self.start("codex")
+        (self.cwd / "source").touch()
+        reason = self.stop("codex")["reason"]
+        self.reviewer("codex", self.tag(reason))
+        self.attest("codex", reason)
+        original = bundle.read_bytes()
+        with zipfile.ZipFile(bundle, "a") as z:
+            z.writestr("build.txt", "upgrade")
+        deploy()
+        after = (self.cx / "hooks.json").read_bytes()
+        self.assertNotEqual(before, after)
+        groups = json.loads(after)["hooks"]["Stop"]
+        self.assertEqual(len(groups), 2)
+        self.assertEqual(groups[1], after_group)
+        self.assertNotEqual(groups[0], config["hooks"]["Stop"][0])
+        self.registry = json.loads((self.data / "install.json").read_bytes())["providers"]
+        self.assertFalse(self.stop("codex", True))
+        status = self.cli("status", installed=True)
+        self.assertNotIn("review_reported", status)
+        self.assertIn("historical", status)
+        self.assertIn("superseded", status)
+        self.cli("rollback", installed=True)
+        self.assertEqual((self.cx / "hooks.json").read_bytes(), before)
+        self.assertEqual((self.data / "assurance.pyz").read_bytes(), original)
+        self.cli("status", installed=True)
+        self.cli("uninstall", installed=True)
+        self.assertEqual(json.loads(hooks.read_bytes()), {"hooks": {"Stop": [after_group]}})
+
+    def test_installed_policy_and_exclusions(self):
+        self.setup_hooks()
+        self.cwd = self.temp / "plain"
+        self.cwd.mkdir()
+        (self.cwd / "json.py").write_text("raise RuntimeError('workspace code was loaded')")
+        file = self.cwd / "app"
+        for index, commands in enumerate([
+            [("disable",)], [("enable",), ("exclude", self.cwd)],
+            [("include", self.cwd), ("policy", "off")], [("policy", "thorough")],
+        ]):
+            for args in commands:
+                self.cli(*args, installed=True)
+            self.start("codex", turn=str(index))
+            file.write_text(str(index))
+            decision = self.stop("codex", turn=str(index))
+            if index < 3:
+                self.assertFalse(decision)
+            else:
+                self.assertIn("thorough review 1/3", decision["reason"])
+
+    def test_malformed_event_and_corruption(self):
+        self.setup_hooks()
+        self.cwd = create("ledger", self.temp / "app")
+        self.start("codex")
+        path = next((self.data / "sessions").glob("*.json"))
+        path.write_text("{")
+        self.assertFalse(self.stop("codex", errors=True))
+        self.assertIn("damaged state", self.cli("doctor", ok=False))
+        self.start("codex", turn="2")
+        self.assertFalse(self.stop("codex", turn="2", errors=True, stop_hook_active="false"))
+        self.assertIn("ValueError", self.cli("doctor"))
+
+    def test_modified_agent_blocks_uninstall_without_other_changes(self):
+        self.setup_hooks()
+        file = self.cx / "agents/hekswerk_reviewer.toml"
+        before = (self.ag / "hooks.json").read_bytes()
+        file.write_text("custom")
+        self.cli("uninstall", installed=True, ok=False)
+        self.assertEqual(file.read_text(), "custom")
+        self.assertEqual(before, (self.ag / "hooks.json").read_bytes())
+
+    def test_reversed_failure_does_not_hide_last_install_from_rollback(self):
+        import io
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from assurance import installation
+
+        self.cx.mkdir()
+        hooks = self.cx / "hooks.json"
+        original = b'{"hooks":{"Stop":[]}}\n'
+        hooks.write_bytes(original)
+        self.setup_hooks()
+        installed = hooks.read_bytes()
+        agent = self.cx / "agents/hekswerk_reviewer.toml"
+        plan = installation.Plan(self.data)
+        plan.add(hooks, b'{"new":true}')
+        plan.add(agent, b"upgrade")
+        real = installation.atomic
+
+        def fail_second(path, *args):
+            if path == agent:
+                raise OSError("interrupted write")
+            return real(path, *args)
+
+        with patch.object(installation, "atomic", fail_second), redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(OSError, "interrupted write"):
+                plan.commit(False)
+        self.assertEqual(hooks.read_bytes(), installed)
+        self.cli("rollback", installed=True)
+        self.assertEqual(hooks.read_bytes(), original)
+        self.assertFalse(agent.exists())
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_tightened_hooks_mode_blocks_rollback(self):
+        self.cx.mkdir()
+        hooks = self.cx / "hooks.json"
+        hooks.write_text("{}")
+        hooks.chmod(0o644)
+        self.setup_hooks()
+        hooks.chmod(0o600)
+        before = hooks.read_bytes()
+        self.cli("rollback", installed=True, ok=False)
+        self.assertEqual(hooks.read_bytes(), before)
+        self.assertEqual(hooks.stat().st_mode & 0o777, 0o600)
+
+    @unittest.skipIf(os.name == "nt", "POSIX file modes")
+    def test_mode_only_rollback_and_concurrent_chmod(self):
+        import io
+        from contextlib import redirect_stdout
+        from assurance.installation import Plan, rollback
+        file = self.temp / "launcher"
+        file.write_bytes(b"same")
+        file.chmod(0o600)
+        with redirect_stdout(io.StringIO()):
+            plan = Plan(self.data)
+            plan.add(file, b"same", 0o700)
+            plan.commit(False)
+            self.assertEqual(file.stat().st_mode & 0o777, 0o700)
+            rollback(self.data, False)
+            self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+            plan = Plan(self.data)
+            plan.add(file, b"new")
+            file.chmod(0o400)
+            with self.assertRaises(ValueError):
+                plan.commit(False)
+            self.assertEqual(file.read_bytes(), b"same")
+            self.assertEqual(file.stat().st_mode & 0o777, 0o400)
+
+    def test_concurrent_edit_during_plan(self):
+        from assurance.installation import Plan
+        from contextlib import redirect_stdout
+        import io
+        hooks = self.temp / "hooks.json"
+        hooks.write_text("{}")
+        plan = Plan(self.data)
+        self.assertEqual(plan.inspect(hooks), b"{}")
+        hooks.write_text('{"mine":1}')
+        plan.add(hooks, b'{"new":2}')
+        with redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
+            plan.commit(False)
+        self.assertEqual(hooks.read_text(), '{"mine":1}')
+
+    def test_native_cancel_and_reviewer_change_both_providers(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(p=p):
+                self.cwd = self.temp / p
+                self.cwd.mkdir()
+                f = self.cwd / "app"
+                self.start(p)
+                f.write_text("changed")
+                if p == "codex":
+                    self.hook(p, "Interrupt")
+                else:
+                    self.stop(p, terminationReason="USER_CANCELED")
+                self.assertFalse(self.stop(p))
+                self.start(p, turn="next")
+                f.write_text("different")
+                reason = self.stop(p, turn="next")["reason"]
+                f.write_text("unexpected reviewer edit")
+                if p == "codex":
+                    self.hook(p, "SubagentStop", agent_type="hekswerk_reviewer", turn="next",
+                              last_assistant_message=self.tag(reason) + " clean")
+                else:
+                    self.reviewer(p)
+                self.assertFalse(self.stop(p, True, turn="next"))
+                self.assertEqual(f.read_text(), "unexpected reviewer edit")
+        self.assertEqual(self.cli("status").count("previous cancelled"), 2)
+        self.assertEqual(self.cli("status").count("ownership_uncertain"), 2)

@@ -1,0 +1,60 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/example/bin/python3 -I -S /example/data/assurance.pyz --data /example/data hook codex 997b4590780f0368",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/example/bin/python3 -I -S /example/data/assurance.pyz --data /example/data hook codex 997b4590780f0368",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/example/bin/python3 -I -S /example/data/assurance.pyz --data /example/data hook codex 997b4590780f0368",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SubagentStop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/example/bin/python3 -I -S /example/data/assurance.pyz --data /example/data hook codex 997b4590780f0368",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/example/bin/python3 -I -S /example/data/assurance.pyz --data /example/data hook codex 997b4590780f0368",
+            "timeout": 30
+          }
+        ],
+        "matcher": "^Bash$"
+      }
+    ]
+  }
+}

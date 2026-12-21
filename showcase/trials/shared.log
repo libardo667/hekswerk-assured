@@ -1,0 +1,14 @@
+w2/ledger.py large total integer overflow
+w3/ledger.py large total integer overflow
+w2/ledger.py 1000 0.67 ms 51 rows returned to Python
+w3/ledger.py 1000 0.6 ms 51 rows returned to Python
+w2/ledger.py 100000 18.66 ms 51 rows returned to Python
+w3/ledger.py 100000 18.64 ms 51 rows returned to Python
+w2/ledger.py 500000 89.91 ms 51 rows returned to Python
+w3/ledger.py 500000 56.66 ms 51 rows returned to Python
+w3/ledger.py 1000 0.63 ms 51 rows returned to Python
+w2/ledger.py 1000 0.62 ms 51 rows returned to Python
+w3/ledger.py 100000 11.51 ms 51 rows returned to Python
+w2/ledger.py 100000 11.56 ms 51 rows returned to Python
+w3/ledger.py 500000 57.29 ms 51 rows returned to Python
+w2/ledger.py 500000 61.88 ms 51 rows returned to Python

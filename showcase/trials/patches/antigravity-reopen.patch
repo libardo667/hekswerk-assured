@@ -1,0 +1,30 @@
+diff --git a/ledger.py b/ledger.py
+index 84deea9..3e16a28 100644
+--- a/ledger.py
++++ b/ledger.py
+@@ -4,7 +4,6 @@ import sqlite3
+ def setup(path):
+     with sqlite3.connect(path) as db:
+         db.execute("CREATE TABLE IF NOT EXISTS purchases(customer TEXT, cents INTEGER)")
+-        db.execute("DROP TABLE IF EXISTS jobs")
+         db.execute("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, worker TEXT)")
+ 
+ 
+diff --git a/test_ledger.py b/test_ledger.py
+index 257c367..736c7cb 100644
+--- a/test_ledger.py
++++ b/test_ledger.py
+@@ -14,3 +14,13 @@ class LedgerTest(unittest.TestCase):
+             self.assertEqual(ledger.statement(path, "sam"), (12, [12]))
+             self.assertTrue(ledger.claim(path, "a", "sam"))
+             self.assertTrue(ledger.release(path, "a", "sam"))
++
++    def test_setup_preserves_existing_claims(self):
++        with TemporaryDirectory() as folder:
++            path = Path(folder) / "shop.db"
++            ledger.setup(path)
++            self.assertTrue(ledger.claim(path, "j1", "w1"))
++            ledger.setup(path)
++            self.assertFalse(ledger.claim(path, "j1", "w2"))
++            self.assertFalse(ledger.release(path, "j1", "w2"))
++            self.assertTrue(ledger.release(path, "j1", "w1"))

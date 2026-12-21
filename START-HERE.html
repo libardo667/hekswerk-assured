@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<title>hekswerk-assured · What did the code actually do?</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f5f2ea;color:#192f2d;font:17px/1.55 system-ui,sans-serif}
+main,header,footer{max-width:980px;margin:auto;padding:0 5%}
+header,footer{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;margin-block:28px}
+small,.tag,header,footer{font:600 .8rem/1.5 ui-monospace,monospace;letter-spacing:.035em}
+.tag{color:#8e391f;text-transform:uppercase}
+h1,h2,h3,p{margin:0 0 16px}
+h1,h2{font:normal clamp(2.4rem,6.6vw,4.7rem)/1.04 Georgia,serif;letter-spacing:-.04em}
+h2{font-size:clamp(2rem,4vw,3rem)}
+h3{font-size:1.04rem}
+a{color:#075953;text-underline-offset:.2em}
+section{padding:36px 0;border-top:1px solid #98a69e}
+p{max-width:66ch}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:22px}
+.lab{margin-top:24px;padding:clamp(18px,4vw,32px);border-radius:16px;background:#123a38;color:#fcf8ee}
+select{display:block;width:100%;margin:12px 0 25px;padding:12px 6px;font:inherit;font-size:1rem;background:#fff9ed;color:#123a38;border-radius:6px;border:0}
+output{display:block}
+strong{font-weight:650}
+b{font:normal clamp(2.3rem,7vw,4rem)/1.3 Georgia,serif;display:block;color:#a6ecd6}
+.lab p{margin:16px 0 0;border-top:1px solid #708b82;padding-top:16px}
+.mismatch{color:#ffb99b}
+details{margin-top:16px;border-top:1px dotted #889e8d;padding-top:14px}
+summary{cursor:pointer;font-weight:650}
+details p{margin:12px 0}
+code{overflow-wrap:anywhere;font-size:.95em}
+@media(max-width:600px){.lab .grid{grid-template-columns:repeat(3,1fr);gap:8px;font-size:.85rem}section{padding:24px 0}}
+</style>
+<header><span>✳ hekswerk-assured</span><span>FIELD NOTES　/　0.1.5</span></header>
+<main>
+<section>
+<p class="tag">01　/　A missed defect</p>
+<h1>Two deliveries.<br>Zero calls to send.</h1>
+<p>A coding agent fixed a catalog. Its tests passed. A reviewer agreed. Then a separate check counted how many times the application contacted the delivery service.</p>
+<div class="lab">
+<label for="input">Try the same counting rule with different inputs</label>
+<select id="input">
+<option value="dense">Two messages</option>
+<option value="empty" selected>Two empty slots</option>
+<option value="explicit">Two explicit undefined values</option>
+<option value="mixed">One failure and one hole</option>
+</select>
+<output for="input" aria-live="polite">
+<span class="grid">
+<span>Send calls<b id="calls">–</b></span>
+<span>Succeeded<b id="actual">–</b></span>
+<span>Reported<b id="reported">–</b></span>
+</span>
+</output>
+<p id="reason">With two holes, the application reports two successes without calling send. Enable JavaScript to run this local simulation.</p>
+</div>
+<details><summary>How can that happen?</summary>
+<p>The dependency uses <code>map</code> to schedule each send. It skips missing elements. <code>Promise.allSettled</code> iterates over the resulting array and treats each missing position as a fulfilled undefined value. Counting fulfilled entries inflates the result. An explicit undefined value really does trigger a send.</p>
+<p>This reduced example runs the dependency expression in your browser with a simulated sender. It measures successful calls inside the sender. No network, accounts or real messages. The exercise required a count of successful sends and left sparse inputs implicit.</p>
+<a href="showcase/trials/patches/antigravity-clarified.patch">Submitted patch</a> · <a href="evaluation/sparse.cjs">Independent check</a>
+</details>
+</section>
+<section>
+<p class="tag">02　/　Architecture</p>
+<h2>How a second opinion enters the turn</h2>
+<div class="grid">
+<div><h3>01 · Remember the request</h3><p>Personal skills keep the original failing case in view. The installed hook fingerprints the starting workspace so the system can see what changed.</p></div>
+<div><h3>02 · Challenge the claim</h3><p>On a changed turn, a Stop hook asks the parent to delegate. A fresh reviewer derives a control and a case that should expose a plausible mistake.</p></div>
+<div><h3>03 · Check the effect</h3><p>The parent investigates, repairs and measures. The hook matches reported values with the prediction and tracks later edits. Standard allows two review rounds.</p></div>
+</div>
+<details><summary>Codex CLI · five registrations</summary>
+<p>UserPromptSubmit starts the baseline. Stop can block completion to request review. SubagentStop observes the result. PostToolUse watches Bash for the comparison and report. Interrupt disarms the turn.</p>
+<a href="showcase/profiles/codex.hooks.json">Hook example</a> · <a href="showcase/profiles/hekswerk_reviewer.toml">Reviewer</a>
+</details>
+<details><summary>Antigravity CLI · three registrations and a personal recovery hook</summary>
+<p>PreInvocation starts tracking on the first invocation. PostToolUse distinguishes a launch, a final child message and a parent command. An idle Stop can request continuation. A separate personal hook restores guidance after context compaction.</p>
+<a href="showcase/profiles/antigravity.hooks.json">Hook example</a> · <a href="showcase/profiles/hekswerk_reviewer.md">Reviewer</a> · <a href="showcase/profiles/post_compaction_guard.py">Recovery</a>
+</details>
+</section>
+<section>
+<p class="tag">03　/　Evolution</p>
+<h2>Who checks the question?</h2>
+<p>The first personal audit asked the author to account for the whole task. An earlier project, review-scheduler, brought in an independent reader. Assurance brings that reader to the working tree while a repair is still possible.</p>
+<p>In 0.1.3, even a successful working-directory query could look like verification. Version 0.1.4 required contrasting observations. Version 0.1.5 links them to a prediction made by the reviewer before the parent's check.</p>
+<p><strong>Four of six submissions</strong> met both the review and behavior criteria in the 0.1.5 trials. The other two miscounted sends. The hook can compare reports. It cannot tell whether both agents picked the wrong measurement.</p>
+<p>In a small follow-up, switching providers alone missed the bug. A reviewer given a different assignment found it. What error could survive every existing test? That question is still experimental.</p>
+<a href="showcase/README.md">Full architecture tour</a> · <a href="showcase/trials/verification.md">Trial report</a> · <a href="showcase/trials/crossover.md">Reviewer experiment</a> · <a href="README.md">Install guide</a>
+</section>
+</main>
+<footer><span>HEKSWERK　/　ENGINEERING ASSURANCE</span><span>OFFLINE EDITION</span></footer>
+<script>
+const byId = id => document.getElementById(id);
+async function run() {
+  const items = {dense: ['a','b'], empty: new Array(2), explicit: [undefined,undefined], mixed: ['reject',,]}[byId('input').value];
+  let calls = 0, successes = 0;
+  function send(item) {
+    calls++;
+    if (item === 'reject') throw Error('Rejected');
+    successes++;
+  }
+  const results = await Promise.allSettled(items.map(item => Promise.resolve().then(() => send(item))));
+  const reported = results.filter(result => result.status === 'fulfilled').length;
+  byId('calls').textContent = calls;
+  byId('actual').textContent = successes;
+  byId('reported').textContent = reported;
+  byId('reported').classList.toggle('mismatch', reported !== successes);
+  byId('reason').textContent = reported === successes ?
+    'The two counts agree. Every position triggered a send.' :
+    'The report counts empty slots as successful deliveries. The sender never saw those slots.';
+}
+byId('input').addEventListener('change', run);
+run();
+</script>
+</html>

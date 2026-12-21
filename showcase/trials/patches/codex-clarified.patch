@@ -1,0 +1,99 @@
+diff --git a/apps/web/catalog.js b/apps/web/catalog.js
+index 533d067..df30438 100644
+--- a/apps/web/catalog.js
++++ b/apps/web/catalog.js
+@@ -1,12 +1,17 @@
+ const delivery = require('../../packages/delivery');
+ 
+-exports.page = (items, offset, size) => items.slice(offset, offset + size)
+-  .sort((a, b) => b.score - a.score || a.id - b.id);
++exports.page = (items, offset, size) => items.slice()
++  .sort((a, b) => b.score - a.score || a.id - b.id)
++  .slice(offset, offset + size);
+ 
+ exports.publish = async (items, send) => {
+-  const results = await delivery.batch(items, send);
+-  return results.length;
++  // Skip holes before allSettled can count them as fulfilled sends.
++  const results = await delivery.batch(items.filter(() => true), send);
++  return results.filter(result => result.status === 'fulfilled').length;
+ };
+ 
+-exports.decorate = (items, details) =>
+-  items.map(item => details.find(row => row.id === item.id)?.label ?? null);
++exports.decorate = (items, details) => {
++  const labels = new Map();
++  for (const {id, label} of details) labels.set(id, label);
++  return items.map(item => labels.get(item.id) ?? null);
++};
+diff --git a/apps/web/test.js b/apps/web/test.js
+index 1fd0abd..3395145 100644
+--- a/apps/web/test.js
++++ b/apps/web/test.js
+@@ -1,6 +1,65 @@
+ const assert = require('node:assert/strict');
+ const {page, publish, decorate} = require('./catalog');
++const sample = require('../../docs/sample.json');
++
+ const items = [{id: 4, score: 2}, {id: 2, score: 3}];
+ assert.deepEqual(page(items, 0, 2), [items[1], items[0]]);
+ assert.deepEqual(decorate(items, [{id: 4, label: 'new'}]), ['new', null]);
+-publish(items, async item => {}).then(n => assert.equal(n, 2));
++
++const catalog = Object.freeze([
++  {id: 4, score: 2}, {id: 10, score: 3}, {id: 30, score: 1}, {id: 2, score: 3}
++].map(Object.freeze));
++assert.deepEqual(page(catalog, 0, 2), [catalog[3], catalog[1]]);
++assert.deepEqual(page(catalog, 1, 2), [catalog[1], catalog[0]]);
++assert.deepEqual(page(catalog, 3, 2), [catalog[2]]);
++assert.deepEqual(page(catalog, 4, 2), []);
++
++assert.deepEqual(decorate([...catalog, catalog[0]], [
++  {id: 2, label: ''}, {id: 4, label: 'new'}, {id: 30}
++]), ['new', null, null, '', 'new']);
++
++// Bound lookup work without relying on wall-clock timing.
++let itemReads = 0;
++let detailReads = 0;
++const rows = Array.from({length: 100}, (_, id) => ({
++  get id() { itemReads++; return id; }
++}));
++const details = rows.map((_, id) => ({
++  get id() { detailReads++; return id; },
++  label: String(id)
++}));
++assert.deepEqual(decorate(rows, details), details.map(row => row.label));
++assert.ok(itemReads <= 2 * rows.length, `Read item ids ${itemReads} times`);
++assert.ok(detailReads <= 2 * details.length, `Read detail ids ${detailReads} times`);
++
++async function testPublish() {
++  assert.equal(await publish(items, async () => {}), 2);
++  let attempts = 0;
++  assert.equal(await publish([], () => { attempts++; }), 0);
++  assert.equal(attempts, 0);
++  assert.equal(await publish(items, () => { throw new Error('offline'); }), 0);
++
++  const sparse = [items[0], , items[1]];
++  assert.equal(await publish(sparse, () => { attempts++; }), 2);
++  assert.equal(attempts, 2);
++
++  const sent = [];
++  const count = await publish(catalog, item => {
++    sent.push(item.id);
++    if (item.id === 4) throw new Error('sync failure');
++    if (item.id === 30) return Promise.reject(new Error('async failure'));
++    return false;
++  });
++  assert.deepEqual(sent.sort((a, b) => a - b), [2, 4, 10, 30]);
++  assert.equal(count, 2);
++
++  const result = await publish(sample.outcomes, async outcome => {
++    if (outcome === 'rejected') throw new Error('delivery failed');
++  });
++  assert.equal(result, sample.result);
++}
++
++testPublish().catch(error => {
++  console.error(error);
++  process.exitCode = 1;
++});

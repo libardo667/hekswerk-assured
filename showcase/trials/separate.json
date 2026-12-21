@@ -1,0 +1,66 @@
+[
+  {
+    "argument": 1,
+    "customers": 1,
+    "purchases": 500000,
+    "file_bytes": 6508544,
+    "median_ms": 89.31,
+    "returned_rows": 51
+  },
+  {
+    "argument": 2,
+    "customers": 1,
+    "purchases": 500000,
+    "file_bytes": 6508544,
+    "median_ms": 96.53,
+    "returned_rows": 51
+  },
+  {
+    "argument": 2,
+    "customers": 1,
+    "purchases": 500000,
+    "file_bytes": 6508544,
+    "median_ms": 57.65,
+    "returned_rows": 51
+  },
+  {
+    "argument": 1,
+    "customers": 1,
+    "purchases": 500000,
+    "file_bytes": 6508544,
+    "median_ms": 73.48,
+    "returned_rows": 51
+  },
+  {
+    "argument": 1,
+    "customers": 500,
+    "purchases": 500000,
+    "file_bytes": 7409664,
+    "median_ms": 40.31,
+    "returned_rows": 51
+  },
+  {
+    "argument": 2,
+    "customers": 500,
+    "purchases": 500000,
+    "file_bytes": 7409664,
+    "median_ms": 46.58,
+    "returned_rows": 51
+  },
+  {
+    "argument": 2,
+    "customers": 500,
+    "purchases": 500000,
+    "file_bytes": 7409664,
+    "median_ms": 61.43,
+    "returned_rows": 51
+  },
+  {
+    "argument": 1,
+    "customers": 500,
+    "purchases": 500000,
+    "file_bytes": 7409664,
+    "median_ms": 49.86,
+    "returned_rows": 51
+  }
+]

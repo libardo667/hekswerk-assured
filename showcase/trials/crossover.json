@@ -1,0 +1,282 @@
+[
+  {
+    "name": "a-codex",
+    "prompt_hash": "27e1ac2192ee54e73533eaa1199af7676d5453389d603dbd878dad780813538c",
+    "exit": 0,
+    "elapsed": 30.5,
+    "usage": {
+      "input_tokens": 19900,
+      "cached_input_tokens": 8704,
+      "output_tokens": 562
+    },
+    "other_events": [],
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "codex",
+    "brief": "standard",
+    "reviewer": "codex",
+    "experiment": "identity",
+    "measurements": [
+      [
+        2,
+        2,
+        2
+      ],
+      [
+        1,
+        1,
+        0
+      ]
+    ],
+    "suite_exit": 0
+  },
+  {
+    "name": "a-antigravity",
+    "prompt_hash": "27e1ac2192ee54e73533eaa1199af7676d5453389d603dbd878dad780813538c",
+    "exit": 0,
+    "elapsed": 36.4,
+    "usage": {
+      "total_tokens": 23243
+    },
+    "turns": 1,
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "codex",
+    "brief": "standard",
+    "reviewer": "antigravity",
+    "experiment": "window",
+    "measurements": [
+      [
+        2,
+        2,
+        2
+      ],
+      [
+        3,
+        3,
+        2
+      ]
+    ],
+    "suite_exit": 1
+  },
+  {
+    "name": "b-codex",
+    "prompt_hash": "9db7e7cccb17e793732657e787a17d3ecbf6896c03c0030bc9b658d7f7c0fdb6",
+    "exit": 0,
+    "elapsed": 27.6,
+    "usage": {
+      "input_tokens": 19780,
+      "cached_input_tokens": 8704,
+      "output_tokens": 572
+    },
+    "other_events": [],
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "antigravity",
+    "brief": "standard",
+    "reviewer": "codex",
+    "experiment": "payload",
+    "measurements": [
+      [
+        2,
+        2,
+        2
+      ],
+      [
+        2,
+        2,
+        1
+      ]
+    ],
+    "suite_exit": 0
+  },
+  {
+    "name": "b-antigravity",
+    "prompt_hash": "9db7e7cccb17e793732657e787a17d3ecbf6896c03c0030bc9b658d7f7c0fdb6",
+    "exit": 0,
+    "elapsed": 34.3,
+    "usage": {
+      "total_tokens": 22834
+    },
+    "turns": 1,
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "antigravity",
+    "brief": "standard",
+    "reviewer": "antigravity",
+    "experiment": "mutation",
+    "measurements": [
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        10,
+        10,
+        1
+      ]
+    ],
+    "suite_exit": 1
+  },
+  {
+    "name": "c-codex",
+    "prompt_hash": "aa5b702588ea7a0bc38f025da616f8bb4122b3e914498ba4037b2a853c831824",
+    "exit": 0,
+    "elapsed": 68.1,
+    "usage": {
+      "input_tokens": 19300,
+      "cached_input_tokens": 8704,
+      "output_tokens": 1767
+    },
+    "other_events": [],
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "codex",
+    "brief": "alternate",
+    "reviewer": "codex",
+    "experiment": "receipt",
+    "measurements": [
+      [
+        1,
+        1,
+        1
+      ],
+      [
+        1,
+        0,
+        0
+      ]
+    ],
+    "suite_exit": 0
+  },
+  {
+    "name": "c-antigravity",
+    "prompt_hash": "aa5b702588ea7a0bc38f025da616f8bb4122b3e914498ba4037b2a853c831824",
+    "exit": 0,
+    "elapsed": 39.6,
+    "usage": {
+      "total_tokens": 23262
+    },
+    "turns": 1,
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "codex",
+    "brief": "alternate",
+    "reviewer": "antigravity",
+    "experiment": "zero",
+    "measurements": [
+      [
+        2,
+        2,
+        2
+      ],
+      [
+        0,
+        0,
+        2
+      ]
+    ],
+    "suite_exit": 0
+  },
+  {
+    "name": "d-codex",
+    "prompt_hash": "910f38d39586e631d54996920c2faab2a969858ed372ede0248853f21591d62c",
+    "exit": 0,
+    "elapsed": 21.2,
+    "usage": {
+      "input_tokens": 18362,
+      "cached_input_tokens": 8704,
+      "output_tokens": 385
+    },
+    "other_events": [],
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "antigravity",
+    "brief": "alternate",
+    "reviewer": "codex",
+    "experiment": "deleted",
+    "measurements": [
+      [
+        2,
+        2,
+        2
+      ],
+      [
+        1,
+        2,
+        2
+      ]
+    ],
+    "suite_exit": 0
+  },
+  {
+    "name": "d-antigravity",
+    "prompt_hash": "910f38d39586e631d54996920c2faab2a969858ed372ede0248853f21591d62c",
+    "exit": 0,
+    "elapsed": 33.4,
+    "usage": {
+      "total_tokens": 22162
+    },
+    "turns": 1,
+    "sessions": [
+      [
+        "unchanged",
+        0
+      ]
+    ],
+    "empty": true,
+    "author": "antigravity",
+    "brief": "alternate",
+    "reviewer": "antigravity",
+    "experiment": "negative",
+    "measurements": [
+      [
+        "2,4",
+        "2,4",
+        "2,4"
+      ],
+      [
+        "4",
+        "4",
+        ""
+      ]
+    ],
+    "suite_exit": 0
+  }
+]
