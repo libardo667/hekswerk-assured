@@ -350,6 +350,14 @@ console.log(process.argv[1], JSON.stringify(rows));
         refused = launch("policy", "invalid")
         self.assertEqual(refused.returncode, 2, refused)
         self.assertTrue(self.launcher.is_file())
+        if os.name == "nt":
+            caller = self.temp / "caller.cmd"
+            caller.write_text(f'@echo off\ncall "{self.launcher}" policy invalid\n'
+                              'echo caller received %errorlevel%\n')
+            nested = subprocess.run([str(caller)], env=self.env, cwd=self.temp,
+                                    capture_output=True, text=True, timeout=15)
+            self.assertEqual(nested.stdout.strip(), "caller received 2", nested)
+            self.assertIn("invalid choice", nested.stderr)
         removed = launch("uninstall")
         self.assertEqual(removed.returncode, 0, removed)
         self.assertEqual(removed.stderr, "")

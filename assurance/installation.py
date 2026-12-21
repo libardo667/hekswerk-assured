@@ -214,9 +214,10 @@ def change(home, selected, remove, dry):
         raise ValueError("ASSURANCE_BIN must be absolute")
     launcher = Path(installed.get("launcher", bindir / ("assurance.cmd" if os.name == "nt" else "assurance")))
     args = [sys.executable, "-I", "-S", str(archive), "--data", str(home)]
-    # cmd.exe reads batch files one line at a time. Uninstall and rollback
-    # can remove this file, so parse the return on the invocation line too.
-    wrapper = (("@echo off\r\n" + shell(args) + " %* & exit /b\r\n") if os.name == "nt"
+    # Leave the batch context before Python can remove or replace this file.
+    # cmd expands the arguments first. Only the empty GOTO's diagnostic is
+    # redirected. Python runs synchronously and supplies the final exit code.
+    wrapper = (("@(goto) 2>nul & " + shell(args) + " %*\r\n") if os.name == "nt"
                else "#!/bin/sh\nexec " + shell(args) + ' "$@"\n').encode()
     for path, field in ((launcher, "wrapper"), (archive, "archive")):
         if content_id(plan.inspect(path)) != installed.get(field):
