@@ -68,7 +68,8 @@ if __name__ == '__main__':
     for provider in ('codex', 'antigravity'):
         for mode in ('matching', 'missing', 'unrelated', 'failed', 'absent', 'wrong', 'weak', 'old', 'swap'):
             with tempfile.TemporaryDirectory() as work:
-                actual = trial(Path(work), provider, mode)
+                # Direct lifecycle calls need the resolved root normally supplied by discover().
+                actual = trial(Path(work).resolve(), provider, mode)
             expected = ('review_reported', 0) if mode == 'matching' else (
                 'incomplete', int(mode in {'missing', 'unrelated', 'weak', 'old', 'swap'}))
             print(provider, mode, actual)

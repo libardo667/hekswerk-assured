@@ -30,7 +30,7 @@ class ReviewBundle(unittest.TestCase):
                                      (root / name).read_bytes())
                 self.assertFalse(any("/dist/" in p or "/.git/" in p for p in files))
                 archive.extractall(tmp)
-            copy = Path(tmp) / "hekswerk-assured"
+            copy = Path(tmp).resolve() / "hekswerk-assured"
             subprocess.run([sys.executable, "-B", "build.py"], cwd=copy, check=True,
                            stdout=subprocess.PIPE)
             self.assertEqual((copy / "dist/assurance.pyz").read_bytes(), package())
