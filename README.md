@@ -1,5 +1,9 @@
 # hekswerk-assured
 
+Independent review and behavioral checks for Codex CLI and Antigravity CLI.<br>
+For developers who delegate code changes and want evidence that the result works.<br>
+[Download the ZIP](https://github.com/libardo667/hekswerk-assured/archive/refs/heads/main.zip), extract it and open `START-HERE.html` to try the delivery experiment.
+
 **Two successful deliveries. Zero calls to send.** In a coding exercise,
 an AI agent changed the application, its tests passed and a second agent
 agreed. They both counted entries in a results list. An independent check
@@ -194,6 +198,10 @@ its product-owned files after reviewing them if no longer needed. Backups
 can contain existing hook commands and must stay private.
 
 ## Compatibility and evaluation
+
+Developed privately since 19 December 2026. Private history was squashed on
+publication. The trial records predate the public repository.
+See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
 The current source builds **0.1.6**. It corrects Windows launcher removal,
 closes the sample SQLite connections explicitly and writes consistent ZIP

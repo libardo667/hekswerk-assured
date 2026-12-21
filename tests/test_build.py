@@ -38,7 +38,7 @@ class ReviewBundle(unittest.TestCase):
                 self.assertIn("hekswerk-assured/docs/self-review.md", files)
                 self.assertIn("hekswerk-assured/START-HERE.html", files)
                 self.assertIn("hekswerk-assured/showcase/trials/replay.py", files)
-                for name in ("LICENSE", ".gitattributes", ".github/workflows/verify.yml",
+                for name in ("LICENSE", ".github/dependabot.yml", "CHANGELOG.md", ".gitattributes", ".github/workflows/verify.yml",
                              "showcase/profiles/hekswerk_reviewer.toml",
                              "showcase/profiles/hekswerk_reviewer.md"):
                     self.assertEqual(archive.read("hekswerk-assured/" + name),

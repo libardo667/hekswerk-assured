@@ -35,6 +35,7 @@ SHOWCASE = {
 def source_bundle(root):
     files = [root / name for name in (
         ".gitignore", ".gitattributes", ".github/workflows/verify.yml", "LICENSE",
+        ".github/dependabot.yml", "CHANGELOG.md",
         "README.md", "build.py", "START-HERE.html",
     )]
     for folder, entries in SHOWCASE.items():
