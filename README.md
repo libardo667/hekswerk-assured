@@ -171,6 +171,16 @@ per round depend on agent cooperation. No policy raises permissions. A new
 snapshot alone never authorizes another repair loop. Additional model calls
 use the host's account, usage limits and normal charges.
 
+## How it was built
+
+I’m Levi Banks. I set the question, designed the review loop and chose what
+counts as evidence. Codex wrote most of the implementation. I used Codex
+and Antigravity as both implementers and reviewers in the trials.
+The [trial records](showcase/trials/verification.md) include misses, and
+the [crossover experiment](showcase/trials/crossover.md) changes who reviews
+the work. The original conversations are private. CI replays recorded evidence
+and tests how the hooks handle it. A replay cannot predict the next review.
+
 ## Update, undo or remove
 
 Build or obtain the newer archive. Run its `install --all --dry-run` and
