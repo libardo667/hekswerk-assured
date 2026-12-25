@@ -38,7 +38,8 @@ class ReviewBundle(unittest.TestCase):
                 self.assertIn("hekswerk-assured/docs/self-review.md", files)
                 self.assertIn("hekswerk-assured/START-HERE.html", files)
                 self.assertIn("hekswerk-assured/showcase/trials/replay.py", files)
-                for name in ("LICENSE", ".github/dependabot.yml", "CHANGELOG.md", ".gitattributes", ".github/workflows/verify.yml",
+                for name in ("LICENSE", ".github/dependabot.yml", "CHANGELOG.md",
+                             "docs/claude.md", "docs/isolated-review.md", ".gitattributes", ".github/workflows/verify.yml",
                              "showcase/profiles/hekswerk_reviewer.toml",
                              "showcase/profiles/hekswerk_reviewer.md"):
                     self.assertEqual(archive.read("hekswerk-assured/" + name),
@@ -73,6 +74,10 @@ class ReviewBundle(unittest.TestCase):
                 self.assertIn("post_compaction_guard.py", guard["PreInvocation"][0]["command"])
             command = ("/example/bin/python3 -I -S /example/data/assurance.pyz "
                        f"--data /example/data hook {name} 997b4590780f0368")
-            self.assertEqual(config, adapter.registration(command))
+            # The frozen 0.1.5 field profiles predate deferred checkout discovery.
+            current = adapter.registration(command)
+            events = current["hooks" if name == "codex" else "hekswerk-assured"]
+            self.assertEqual(events.pop("PreToolUse")[0]["hooks"][0]["command"], command)
+            self.assertEqual(config, current)
             reviewer = examples / Path(adapter.AGENT).name
             self.assertEqual(reviewer.read_text(encoding="utf-8"), adapter.agent(policy.BRIEF))

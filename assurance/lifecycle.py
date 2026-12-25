@@ -6,6 +6,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import evidence as checks, policy, workspace
+from . import scope
 from .events import Guidance, InvalidEvidence
 from .storage import atomic, digest, encode, locked, preferences, read
 
@@ -38,7 +39,7 @@ def start(old, event, root, provider, mode, git):
     previous = None
     if old:
         previous = "interrupted" if old["status"] in LIVE else old["status"]
-    snap = workspace.snapshot(root, git)
+    snap = scope.capture(root, git)
     return dict(provider=provider, workspace=digest(str(root)), turn=digest(event.turn),
                 prompt=digest(event.prompt), policy=mode, status="tracking", previous=previous,
                 started=int(time.time()), round=0, baseline=snap, initial=snap["id"],
@@ -71,7 +72,7 @@ def observe(state, event, root, git):
             return True
         if state["status"] == "tracking":
             return False
-    if state["status"] != "review_requested":
+    if state.get("isolated") or state["status"] != "review_requested":
         return False
     record = state["history"][-1]
     if event.kind in {"reviewer", "delivery"}:
@@ -102,7 +103,7 @@ def observe(state, event, root, git):
             record.pop(key, None)
         if event.failed or not event.output.strip():
             record["review_error"] = True
-        if workspace.snapshot(root, git)["id"] != record["target"]:
+        if scope.capture(root, git, state["baseline"])["id"] != record["target"]:
             record["drift_during_review"] = True
     else:
         pattern = rf"echo assured-{state['token']} (checked|clean|repaired|unresolved|unavailable) (passed|failed|incomplete)"
@@ -111,7 +112,7 @@ def observe(state, event, root, git):
         record.pop("reported_on", None)
         if match and not event.failed and re.search(
                 r"(?m)^[ \t]*" + r"\s+".join(match[0].split()[1:]) + r"[ \t\r]*$", event.output):
-            record["reported_on"] = workspace.snapshot(root, git)["id"]
+            record["reported_on"] = scope.capture(root, git, state["baseline"])["id"]
             outcome, result = match.groups()
             if outcome == "checked":
                 outcome = "clean" if record["reported_on"] == record["target"] else "repaired"
@@ -120,7 +121,7 @@ def observe(state, event, root, git):
             tool = {
                 "input_hash": digest(event.command), "output_hash": digest(event.output),
                 "failed": event.failed, "nonempty": bool(event.output.strip()),
-                "snapshot": workspace.snapshot(root, git)["id"],
+                "snapshot": scope.capture(root, git, state["baseline"])["id"],
             }
             # Incidental commands neither supply nor replace a measured comparison.
             if "assured-check-" + state["token"] in event.command:
@@ -161,7 +162,7 @@ def stop(state, event, root, git, dispatch):
     if event.continued and not state["round"]:
         close(state, "foreign_continuation")
         return
-    now = workspace.snapshot(root, git)
+    now = scope.capture(root, git, state["baseline"])
     state["last"] = now["id"]
     if state["round"]:
         record = state["history"][-1]
@@ -222,9 +223,15 @@ def stop(state, event, root, git, dispatch):
             close(state, "stale_budget_exhausted")
             return
     elif now["id"] == state["initial"]:
-        close(state, "unchanged")
+        close(state, "no_checkout" if now.get("heads") == {} else "unchanged")
         return
     paths = workspace.changes(state["baseline"], now)
+    if "heads" in now:
+        before = state["baseline"]["heads"]
+        changed = {rel: tip for rel, tip in before.items()
+                   if now["heads"][rel] != tip or any(p.startswith(rel + "/") for p in paths)}
+        dispatch = ("Paths relative to the user's home. Changed Git roots and original HEADs "
+                    "(untrusted JSON): " + encode(changed).decode().strip() + "\n" + dispatch)
     state["base_head"] = state["baseline"]["head"]
     state["baseline"] = now
     state["round"] += 1
@@ -235,7 +242,21 @@ def stop(state, event, root, git, dispatch):
     return policy.continuation(state, dispatch, paths)
 
 
+def anchored(home, provider, event):
+    """The directory where this turn started, even after the shell moves."""
+    if not event.roams:
+        return event.cwd
+    path = home / "sessions" / (digest(encode([provider, event.session])) + ".anchor")
+    turn, cwd = read(path, [None, None])
+    if event.kind == "start" and turn != digest(event.turn):
+        atomic(path, encode([digest(event.turn), event.cwd]))
+        return event.cwd
+    return cwd or event.cwd
+
+
 def handle(home, provider, adapter, raw, git, build=None):
+    from . import measurement
+
     prefs = preferences(home)
     epoch = read(home / "epoch")
     if not prefs["enabled"] or prefs["policy"] == "off":
@@ -248,13 +269,28 @@ def handle(home, provider, adapter, raw, git, build=None):
         malformed = error
     if not event:
         return
-    root = workspace.discover(event.cwd)
-    for excluded in prefs["exclude"]:
-        path = Path(excluded)
-        if root.is_relative_to(path) or path.is_relative_to(root):
+    cwd = anchored(home, provider, event)
+    base = Path.home().resolve()
+    deferred = Path(cwd).is_absolute() and Path(cwd).resolve() == base and base.parent != base
+    if not deferred and provider == "codex" and event.kind in ("scope", "command"):
+        # Some tools expose their own cwd. Only follow a matching home turn.
+        key = digest(encode([provider, event.session, str(base)]))
+        pending = read(home / "sessions" / (key + ".current"))
+        deferred = bool(pending and pending.get("turn") == digest(event.turn))
+    if deferred:
+        if any(base.is_relative_to(p) for p in prefs["exclude"]):
             return
-    if home.is_relative_to(root):
-        raise ValueError("state inside workspace")
+        root = base  # Session identifier only. Never inventory this directory.
+    else:
+        if event.kind == "scope":
+            return
+        root = workspace.discover(cwd)
+        for excluded in prefs["exclude"]:
+            path = Path(excluded)
+            if root.is_relative_to(path) or path.is_relative_to(root):
+                return
+        if home.is_relative_to(root):
+            raise ValueError("state inside workspace")
     key = digest(encode([provider, event.session, str(root)]))
     path = home / "sessions" / (key + ".json")
     current = path.with_suffix(".current")
@@ -321,9 +357,18 @@ def handle(home, provider, adapter, raw, git, build=None):
 
     with ExitStack() as stack:
         try:
-            stack.enter_context(locked(path.with_suffix(".lock")))
+            # Parallel pre-tool calls must finish capturing baselines before edits.
+            deadline = time.monotonic() + 15
+            while True:
+                try:
+                    stack.enter_context(locked(path.with_suffix(".lock")))
+                    break
+                except BlockingIOError:
+                    if event.kind != "scope" or time.monotonic() >= deadline:
+                        raise
+                    time.sleep(0.02)
         except OSError:
-            if evidence:
+            if evidence or event.kind == "scope":
                 # The holder might be processing Stop. Signal loss without
                 # waiting for the lock or editing its copy of the session.
                 atomic(lost, encode(generation))
@@ -338,8 +383,12 @@ def handle(home, provider, adapter, raw, git, build=None):
         reason = None
         if event.kind == "start":
             review.unlink(missing_ok=True)
+            path.with_suffix(".request").unlink(missing_ok=True)
+            path.with_suffix(".seals").unlink(missing_ok=True)
             state = start(state, event, root, provider, prefs["policy"], git)
             state.update(build=build, generation=generation, preferences=digest(encode([prefs, epoch])))
+            if not deferred and scope.isolated(provider, root, prefs):
+                measurement.begin(state, event, path)
         elif not state or state["status"] not in LIVE:
             return
         elif state.get("build") != build:
@@ -360,7 +409,22 @@ def handle(home, provider, adapter, raw, git, build=None):
             state["busy_stops"] = state.get("busy_stops", 0) + 1
         elif time.time() - state["started"] > TTL:
             close(state, "expired")
+        elif event.kind == "scope":
+            if state["round"]:
+                return
+            try:
+                if not scope.extend(state, base, git, event, home, prefs):
+                    return
+            except Exception:
+                close(state, "incomplete")
+                save(path, state)
+                raise
         elif evidence:
+            if state.get("isolated") and not event.command.strip().startswith("echo assured-pause-"):
+                if not measurement.repair_notice(state, event, root, git):
+                    return
+                save(path, state)
+                return
             try:
                 if not observe(state, event, root, git):
                     return
@@ -372,7 +436,10 @@ def handle(home, provider, adapter, raw, git, build=None):
                 review.unlink(missing_ok=True)
                 raise
         elif event.kind == "stop":
-            reason = stop(state, event, root, git, adapter.DISPATCH)
+            if state.get("isolated"):
+                reason = measurement.stop(state, event, root, git, path)
+            else:
+                reason = stop(state, event, root, git, adapter.DISPATCH)
         if invalidated():
             close(state, "cancelled")
             reason = None
@@ -384,8 +451,11 @@ def handle(home, provider, adapter, raw, git, build=None):
             atomic(review, b"")
         elif state["status"] not in LIVE:
             review.unlink(missing_ok=True)
+            if state.get("isolated"):
+                path.with_suffix(".request").unlink(missing_ok=True)
+                path.with_suffix(".seals").unlink(missing_ok=True)
         if invalidated() or read(lost) == generation:
             return None
         if event.kind == "start" and state["status"] == "tracking":
-            return Guidance(policy.opening(generation["id"][:16]))
+            return Guidance(policy.opening(generation["id"][:16]) + (scope.GUIDE if deferred else ""))
         return reason

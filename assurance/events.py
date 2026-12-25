@@ -12,16 +12,18 @@ class Event:
     kind: str  # start, stop, busy, cancel, reviewer, delivery, command
     session: str
     cwd: str
-    turn: str = ""  # Codex only
+    turn: str = ""  # Codex and Claude
     prompt: str = ""  # start
     continued: bool = False  # stop
     invocation: int | None = None  # Antigravity PreInvocation
+    targets: tuple[str, ...] = ()  # literal path hints from PreToolUse
     command: str = ""   # Bash/run_command
     output: str = ""    # command or reviewer result
     failed: bool = False
     count: int = 1
     sender: str = ""
     signal: str = ""  # child_result, dispatch, child_message or termination reason
+    roams: bool = False  # cwd follows the shell. Keep the workspace where the turn started
 
 
 class InvalidEvidence(ValueError):

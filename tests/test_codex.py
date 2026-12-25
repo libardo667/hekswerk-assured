@@ -51,7 +51,7 @@ class CodexAdapter(unittest.TestCase):
         self.assertEqual(definition["developer_instructions"], brief)
         self.assertNotIn("sandbox_mode", definition)
         hooks = codex.registration("echo probe")["hooks"]
-        self.assertEqual(set(hooks), {"UserPromptSubmit", "Interrupt", "Stop", "PostToolUse", "SubagentStop"})
+        self.assertEqual(set(hooks), {"UserPromptSubmit", "Interrupt", "Stop", "PreToolUse", "PostToolUse", "SubagentStop"})
         self.assertEqual(hooks["Interrupt"][0]["hooks"][0]["timeout"], 3)
         self.assertEqual(hooks["PostToolUse"][0]["matcher"], "^Bash$")
 
@@ -142,10 +142,10 @@ class CodexAdapter(unittest.TestCase):
                     result = send("hooks/list", {"cwds": [str(project)]}, 2)["data"][0]
                     self.assertEqual(result["errors"], [])
                     hooks = [h for h in result["hooks"] if h["command"] == command]
-                    self.assertEqual(len(hooks), 5)
+                    self.assertEqual(len(hooks), 6)
                     self.assertTrue(all(h["trustStatus"] == "untrusted" and h["enabled"] for h in hooks))
                     self.assertEqual({h["eventName"] for h in hooks}, {
-                        "userPromptSubmit", "stop", "interrupt", "postToolUse", "subagentStop"})
+                        "userPromptSubmit", "stop", "interrupt", "preToolUse", "postToolUse", "subagentStop"})
                 finally:
                     server.stdin.close()
                     try:

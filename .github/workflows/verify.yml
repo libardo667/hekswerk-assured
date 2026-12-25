@@ -33,7 +33,7 @@ jobs:
           node-version: '22'
       - name: Build runtime and source ZIP
         run: python -B build.py --source
-      - name: Check release digest and replay both hook protocols
+      - name: Check release digest and replay all three providers
         run: python -I -S -B showcase/trials/command_evidence.py
       - name: Test offline installation, behavior and portability
         run: python -B -m unittest discover -v

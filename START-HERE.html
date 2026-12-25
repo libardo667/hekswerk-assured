@@ -32,7 +32,7 @@ details p{margin:12px 0}
 code{overflow-wrap:anywhere;font-size:.95em}
 @media(max-width:600px){.lab .grid{grid-template-columns:repeat(3,1fr);gap:8px;font-size:.85rem}section{padding:24px 0}}
 </style>
-<header><span>✳ hekswerk-assured</span><span>0.1.5 TRIAL NOTES　/　0.1.6 RUNTIME</span></header>
+<header><span>✳ hekswerk-assured</span><span>0.1.5 TRIAL NOTES　/　0.2.0 RUNTIME</span></header>
 <main>
 <section>
 <p class="tag">01　/　A missed defect</p>
@@ -69,11 +69,15 @@ code{overflow-wrap:anywhere;font-size:.95em}
 <div><h3>02 · Challenge the claim</h3><p>On a changed turn, a Stop hook asks the parent to delegate. A fresh reviewer derives a control and a case that should expose a plausible mistake.</p></div>
 <div><h3>03 · Check the effect</h3><p>The parent investigates, repairs and measures. The hook matches reported values with the prediction and tracks later edits. Standard allows two review rounds.</p></div>
 </div>
-<details><summary>Codex CLI · five registrations</summary>
+<details><summary>What changed in 0.2.0</summary>
+<p>Claude Code joins Codex CLI and Antigravity CLI. Start in a project or identify a Git checkout under your home directory before editing. The new PreToolUse hook captures a baseline for each eligible checkout. Computed paths can be missed.</p>
+<p>The profiles below preserve the original 0.1.5 trials. For current setup, see the <a href="README.md">installation guide</a>, <a href="docs/claude.md">Claude Code notes</a> and <a href="docs/isolated-review.md">optional isolated review</a>.</p>
+</details>
+<details><summary>Codex CLI · five registrations in 0.1.5</summary>
 <p>UserPromptSubmit starts the baseline. Stop can block completion to request review. SubagentStop observes the result. PostToolUse watches Bash for the comparison and report. Interrupt disarms the turn.</p>
 <a href="showcase/profiles/codex.hooks.json">Hook example</a> · <a href="showcase/profiles/hekswerk_reviewer.toml">Reviewer</a>
 </details>
-<details><summary>Antigravity CLI · three registrations and a personal recovery hook</summary>
+<details><summary>Antigravity CLI · three registrations and a personal recovery hook in 0.1.5</summary>
 <p>PreInvocation starts tracking on the first invocation. PostToolUse distinguishes a launch, a final child message and a parent command. An idle Stop can request continuation. A separate personal hook restores guidance after context compaction.</p>
 <a href="showcase/profiles/antigravity.hooks.json">Hook example</a> · <a href="showcase/profiles/hekswerk_reviewer.md">Reviewer</a> · <a href="showcase/profiles/post_compaction_guard.py">Recovery</a>
 </details>

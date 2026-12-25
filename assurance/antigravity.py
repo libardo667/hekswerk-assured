@@ -3,10 +3,13 @@ import os
 from pathlib import Path
 import re
 
+from . import scope
 from .events import Event, Guidance, InvalidEvidence
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
+HOOKS = "hooks.json"
+EXECUTABLE = "agy"
 TRUST = ("Restart agy, inspect /hooks and check the personal reviewer file. "
          "Subagent-only roles may be hidden in agy agents. Global configuration "
          "is shared with the App. Check workspace overrides "
@@ -20,6 +23,19 @@ def home() -> Path:
     return Path(os.environ.get("ASSURANCE_ANTIGRAVITY_HOME") or Path.home() / ".gemini/config").expanduser()
 
 
+def declares(path: Path) -> bool:
+    """Whether a Markdown agent's frontmatter claims the reviewer role."""
+    with path.open(encoding="utf-8-sig") as stream:
+        if stream.readline().strip() != "---":
+            return False
+        for line in stream:
+            if line.strip() in {"---", "..."}:
+                return False
+            if re.match(r"""^\s*["']?name["']?\s*:\s*["']?hekswerk_reviewer["']?\s*(#.*)?$""", line, re.I):
+                return True
+    return False
+
+
 def check_collision(directory: Path) -> None:
     """Conservative preflight of the two documented custom-agent layouts."""
     agents = directory / "agents"
@@ -28,16 +44,8 @@ def check_collision(directory: Path) -> None:
     for path in [*agents.glob("*.md"), *agents.glob("*/agent.md")]:
         if path == directory / AGENT:
             continue
-        if not path.is_file():
-            continue
-        with path.open(encoding="utf-8-sig") as stream:
-            if stream.readline().strip() != "---":
-                continue
-            for line in stream:
-                if line.strip() in {"---", "..."}:
-                    break
-                if re.match(r"""^\s*["']?name["']?\s*:\s*["']?hekswerk_reviewer["']?\s*(#.*)?$""", line, re.I):
-                    raise ValueError(f"conflicting agent role at {path}")
+        if path.is_file() and declares(path):
+            raise ValueError(f"conflicting agent role at {path}")
 
 
 def agent(brief: str) -> str:
@@ -58,6 +66,7 @@ def registration(command: str) -> dict:
     handler = {"type": "command", "command": command, "timeout": 30}
     return {"hekswerk-assured": {
         "PreInvocation": [handler],
+        "PreToolUse": [{"matcher": "run_command|write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file", "hooks": [handler]}],
         "PostToolUse": [{"matcher": "run_command|invoke_subagent|send_message", "hooks": [handler]}],
         "Stop": [handler],
     }}
@@ -81,7 +90,7 @@ def normalize(raw: dict) -> Event | None:
     if re.search(r"\.gemini/antigravity(?:-ide)?/", transcript.replace("\\", "/"), re.I):
         return None
     name = raw.get("hookEventName")
-    if name not in ("PreInvocation", "PostToolUse", "Stop"):
+    if name not in ("PreInvocation", "PreToolUse", "PostToolUse", "Stop"):
         raise ValueError("unexpected Antigravity hook event")
     session = raw.get("conversationId")
     root = raw.get("rootConversationId")
@@ -107,6 +116,9 @@ def normalize(raw: dict) -> Event | None:
         raise ValueError("invalid cwd")
     if any(raw.get(k) for k in ("cancelled", "canceled", "interrupted", "aborted")):
         return Event("cancel", session, cwd)
+    if name == "PreToolUse":
+        call = raw.get("toolCall") or {}
+        return Event("scope", session, cwd, targets=scope.targets(call.get("name"), call.get("args")))
     if name == "PreInvocation":
         number = raw.get("invocationNum")
         prompt = raw.get("lastUserInput", "")

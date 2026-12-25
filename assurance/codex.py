@@ -5,11 +5,14 @@ from pathlib import Path
 import re
 import tomllib
 
+from . import scope
 from .events import Event, Guidance, InvalidEvidence
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.toml"
-TRUST = ("Open /hooks in a new local Codex session. Inspect and trust all five "
+HOOKS = "hooks.json"
+EXECUTABLE = "codex"
+TRUST = ("Open /hooks in a new local Codex session. Inspect and trust all six "
          "assurance commands, including Interrupt. Keep hooks and subagents enabled.")
 DISPATCH = ("Spawn hekswerk_reviewer fresh (fork_turns=none if offered). If shadowed or no role "
             "selector, use a fresh generic subagent with the personal brief in "
@@ -50,9 +53,11 @@ def agent(brief: str) -> str:
 
 def registration(command: str) -> dict:
     hooks = {}
-    for name in ("UserPromptSubmit", "Stop", "Interrupt", "SubagentStop", "PostToolUse"):
+    for name in ("UserPromptSubmit", "Stop", "Interrupt", "SubagentStop", "PreToolUse", "PostToolUse"):
         group = {"hooks": [{"type": "command", "command": command,
                             "timeout": 3 if name == "Interrupt" else 30}]}
+        if name == "PreToolUse":
+            group["matcher"] = "^(Bash|apply_patch|Edit|Write)$"
         if name == "PostToolUse":
             group["matcher"] = "^Bash$"
         hooks[name] = [group]
@@ -76,13 +81,19 @@ def normalize(raw: dict) -> Event | None:
             return None
     elif raw.get("agent_id") or raw.get("agent_type"):
         return None
-    if name not in {"UserPromptSubmit", "Stop", "Interrupt", "PostToolUse", "SubagentStop"}:
+    if name not in {"UserPromptSubmit", "Stop", "Interrupt", "PreToolUse", "PostToolUse", "SubagentStop"}:
         return None
     args = dict(session=_string(raw, "session_id"), cwd=_string(raw, "cwd"),
                 turn=_string(raw, "turn_id"))
     if name == "Interrupt" or any(raw.get(k) for k in (
             "aborted", "cancelled", "canceled", "interrupted", "is_cancelled", "is_aborted")):
         return Event("cancel", **args)
+    if name == "PreToolUse":
+        hints = scope.targets(raw.get("tool_name"), raw.get("tool_input"))
+        tool_dir = raw.get("tool_cwd")
+        if isinstance(tool_dir, str) and tool_dir:
+            hints = (tool_dir, *(str(Path(tool_dir) / hint) for hint in hints))
+        return Event("scope", **args, targets=hints)
     if name == "UserPromptSubmit":
         return Event("start", **args, prompt=_string(raw, "prompt"))
     if name == "Stop":

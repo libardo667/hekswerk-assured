@@ -1,5 +1,8 @@
 # Design and evidence
 
+This page describes the default hook protocol. [Isolated review](isolated-review.md)
+changes reviewer access, request retention, execution and evidence handling.
+
 [review-scheduler](https://github.com/libardo667/review-scheduler) separates the
 reviewer from an author's explanation and re-derives a claim from raw evidence.
 The shared reviewer brief in `assurance/policy.py` carries that method forward.
@@ -10,7 +13,7 @@ It does not register projects, watch folders, clone, fetch, publish or push.
 ## Runtime boundaries
 
 The host launches a short-lived Python zipapp with isolated imports and no
-site initialization. Native event adapters in `codex.py` and `antigravity.py`
+site initialization. Native event adapters in `claude.py`, `codex.py` and `antigravity.py`
 translate to `events.Event`. Their registration, config paths, role definition,
 delegation wording and output encoding stay on the provider side. Additional
 clients need those operations plus a merge strategy for their installation
@@ -199,12 +202,21 @@ object identities. A rename is a deletion and addition. Special files do
 not supply content. No filesystem snapshot is atomic across multiple files.
 Concurrent edits can be conservatively flagged or missed. Different sessions
 and linked worktrees use separate keys. A captured change is never grounds
-for overwriting another writer. Refuse filesystem and home roots, indirect
+for overwriting another writer. Never inventory filesystem or home roots, indirect
 parents and workspace-contained state. Scans are bounded to 60,000 entries,
 512 MiB of regular files, 16 MiB per Git response and a nominal 12-second
 snapshot window. Individual Git commands have a four-second guard. The host
 timeout is an additional limit. An error skips assurance with a diagnostic.
 A host killing the hook can leave no diagnostic.
+
+For a turn begun at home, scope.py takes a baseline on the first eligible
+PreToolUse event for each named Git checkout. It walks up the path to the
+nearest marker. It stores home-relative paths and original HEADs until
+closure, combines up to 12 checkouts within the file count limit, and freezes
+the set at review. Each checkout has the ordinary byte limit. Comparisons,
+reviewer edits, reports and rechecks use the same set. A changed or missing
+checkout cannot fall back to a plain directory scan. The working directory
+of an ordinary project turn still defines its scope.
 
 Local state uses a hash of provider, conversation and resolved root, OS
 file locks, generations to invalidate superseded turns, checksums and
@@ -218,7 +230,7 @@ continuation. Unobserved cancellation cannot be inferred. There is no
 background continuation mechanism.
 
 An active baseline contains relative filenames and digests. Normal closure
-discards it. Prompt, command and output text are not retained by assurance.
+discards it. The default path discards prompt, command and output text.
 Hashes are not anonymization. No transcript is read by the product. Hosts
 can retain prompts, path hints and tool results under their own policies.
 Malformed session state blocks continuation. The next valid start can
