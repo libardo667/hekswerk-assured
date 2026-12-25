@@ -172,8 +172,11 @@ adapter contract before relying on coverage.
 | cancelled, expired, superseded, foreign_continuation | Stop without initiating work. An unsafe stop can include provider limits or errors |
 
 A failed command or a tagged comparison with contradictory results must
-succeed on retry before another command can support a pass on the same
-snapshot. A changed snapshot needs a fresh check. A trivial command alone
+succeed in the same working directory before another command can support
+a pass on the same snapshot. The retry key hashes the command text and
+resolved directory together. The hook uses the host's tool directory when
+available and otherwise the event directory. It cannot infer unreported
+directory changes or environment differences inside a shell. A changed snapshot needs a fresh check. A trivial command alone
 cannot supply a comparison. Fabricated values, an irrelevant test, a
 nonzero exit with unrecognized formatting or output rewritten by another
 hook can still mislead the system. Neither independence of the reference

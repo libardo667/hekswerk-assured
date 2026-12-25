@@ -192,6 +192,48 @@ class Installed(unittest.TestCase):
                 reason = self.stop("codex", session=session).get("reason", "")
                 self.assertIn("projects/my app/result", reason)
 
+    def test_retry_must_run_in_the_directory_that_failed(self):
+        self.setup_hooks()
+        a, b = self.temp / "first repo", self.temp / "second repo"
+        for repo in (a, b):
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for provider in PROVIDERS:
+            for same in (True, False):
+                with self.subTest(provider=provider, same=same):
+                    session = provider + str(same)
+                    self.start(provider, session=session)
+                    for repo in (a, b):
+                        self.before(provider, file=repo / "app", session=session)
+                        (repo / "app").write_text(session)
+                    reason = self.stop(provider, session=session)["reason"]
+                    self.reviewer(provider, self.tag(reason), session=session)
+
+                    def check(directory, failed):
+                        if provider == "antigravity":
+                            call = dict(name="run_command", args={"CommandLine": "make check", "Cwd": directory})
+                            self.hook(provider, "PostToolUse", session=session, toolCall=call,
+                                      result="Command exited with code 1" if failed else "passed")
+                        elif provider == "claude":
+                            self.hook(provider, "PostToolUseFailure" if failed else "PostToolUse",
+                                      cwd=directory, session=session, tool_name="Bash",
+                                      tool_input={"command": "make check"}, error="failed" if failed else "",
+                                      tool_response="failed" if failed else "passed")
+                        else:
+                            self.hook(provider, "PostToolUse", session=session, tool_cwd=directory,
+                                      tool_name="Bash", tool_input={"command": "make check"},
+                                      tool_response="Exit code: 1" if failed else "passed")
+
+                    check(str(a), True)
+                    retry = a if same else b
+                    check(str(retry / ".." / retry.name), False)
+                    self.attest(provider, reason, session=session)
+                    self.assertFalse(self.stop(provider, True, session=session))
+                    status = self.cli("status", installed=True)
+                    states = [line.split()[2] for line in status.splitlines()
+                              if line.startswith(provider + " ") and " rounds " in line]
+                    self.assertCountEqual(states, ["review_reported"] if same else
+                                          ["review_reported", "incomplete"], status)
+
     def test_codex_resumed_review_accounts_for_repository_commands(self):
         self.setup_hooks()
         repo = self.temp / "work"

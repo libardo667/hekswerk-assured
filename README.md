@@ -261,7 +261,7 @@ Developed privately since 19 December 2026. Private history was squashed on
 publication. The trial records predate the public repository.
 See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
-The current source builds **0.2.1**. See the [isolated review guide](docs/isolated-review.md)
+The current source builds **0.2.2**. See the [isolated review guide](docs/isolated-review.md)
 for its prerequisites, data handling and separate trials. The table below
 describes the default path. The [archived trials](showcase/trials/verification.md)
 used 0.1.5.
@@ -278,7 +278,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.2.1 SHA-256 is `ec7a1d9f06e38c3ed9a5a85977776a4b47b9a8bb2a468ea4525526c192404d9a`.
+0.2.2 SHA-256 is `5b7557340afd73dc312d842582bb0c0d42db35bc7d506e7c0da7a3389b27dd55`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

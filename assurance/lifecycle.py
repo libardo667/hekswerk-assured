@@ -118,8 +118,12 @@ def observe(state, event, root, git):
                 outcome = "clean" if record["reported_on"] == record["target"] else "repaired"
             record["report"] = [outcome, result]
         elif record["reviewers"] and not event.command.strip().startswith("echo assured-"):
+            # A checkout's success cannot clear another checkout's failure.
+            # Leave workspace routing anchored to the session, even on roaming hosts.
+            directory = scope.locate(Path.home(), event.cwd, event.tool_cwd).resolve()
             tool = {
-                "input_hash": digest(event.command), "output_hash": digest(event.output),
+                "input_hash": digest(encode([str(directory), event.command])),
+                "output_hash": digest(event.output),
                 "failed": event.failed, "nonempty": bool(event.output.strip()),
                 "snapshot": scope.capture(root, git, state["baseline"])["id"],
             }
@@ -132,7 +136,7 @@ def observe(state, event, root, git):
                 elif tool["comparisons"]:
                     tool["prediction"] = record["prediction"]
                 record["last_tool"] = tool
-            # Keep failures on this snapshot until that exact command succeeds
+            # Keep failures on this snapshot until that command succeeds in the same directory
             # or changed work receives a new check.
             if record.get("checked") != tool["snapshot"]:
                 record["checked"] = tool["snapshot"]

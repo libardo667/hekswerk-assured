@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 
 from . import scope
-from .events import Event, Guidance, InvalidEvidence
+from .events import Event, Guidance, InvalidEvidence, command_directory
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
@@ -163,7 +163,8 @@ def tool_event(raw, session, cwd):
         status = re.match(r"\s*Command exited with code (-?\d+)\b", output)
         running = re.match(r"\s*(?:Command|Process) (?:is )?(?:still )?running\b", output, re.I)
         failed |= bool(running or (status and int(status[1]) != 0)) or args.get("IsDaemon") is True
-        return Event("command", session, cwd, command=command, output=output, failed=failed)
+        return Event("command", session, cwd, command=command, output=output, failed=failed,
+                     tool_cwd=command_directory(raw, args))
     if call.get("name") == "invoke_subagent":
         # CLI 1.6.1 also emits a single {TypeName, Role, Prompt, Workspace}.
         specs = [args] if "TypeName" in args else args.get("Subagents")
