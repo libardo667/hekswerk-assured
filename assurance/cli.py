@@ -14,7 +14,7 @@ from . import measurement
 from .policy import ROUNDS
 from .storage import atomic, data_home, encode, locked, preferences, read
 
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 
 def parser():
@@ -132,7 +132,11 @@ def status(home, doctor):
             if folder != adapter.home().resolve():
                 problems.append(name + " config location differs from this environment")
             if not shutil.which(adapter.EXECUTABLE):
-                problems.append(name + " executable absent from PATH")
+                problems.append(
+                    f"{adapter.CLIENT} ({adapter.EXECUTABLE}) not found on PATH. "
+                    f"If you don't use it, skip this check or remove its hooks with "
+                    f"assurance uninstall --{name}."
+                )
             try:
                 install.merge(name, read(folder / adapter.HOOKS), prior["hooks"], True)
                 if install.content_id(install.original(folder / adapter.AGENT)) != prior["agent"]:
@@ -175,7 +179,7 @@ def status(home, doctor):
         except (ValueError, KeyError, TypeError):
             problems.append(f"damaged state {path.name}")
     if problems:
-        raise ValueError(", ".join(problems))
+        raise ValueError("\n".join(problems))
 
 
 def main():

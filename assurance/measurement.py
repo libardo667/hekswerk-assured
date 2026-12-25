@@ -194,6 +194,7 @@ def pending(root, git, snap):
                 head[os.fsdecode(name)] = (mode, oid)
     index, _ = workspace.inventory(root, git, time.monotonic() + 10)
     changed = set(head).symmetric_difference(index)
+    remaining = workspace.MAX_BYTES
     for name in set(head).intersection(index):
         mode, oid = head[name]
         if index[name] != f"{mode} {oid} 0":
@@ -207,14 +208,17 @@ def pending(root, git, snap):
                 changed.add(name)
                 continue
             size = path.stat().st_size
-            if size > 32768:
-                continue  # ineligible for disclosure
-            data = workspace.content(path, size + 1)
+            # Compare every tracked regular file, independently of disclosure
+            # limits. Only the Git object header and a bounded block live in memory.
+            remaining -= size
+            if remaining < 0:
+                raise ValueError("snapshot byte limit")
+            blob = hashlib.new("sha1" if len(oid) == 40 else "sha256", usedforsecurity=False)
+            blob.update(b"blob " + str(size).encode() + b"\0")
+            local = workspace.content(path, size + 1, fingerprint=blob)
         except OSError:
             changed.add(name)
             continue
-        blob = b"blob " + str(len(data)).encode() + b"\0" + data
-        local = hashlib.new("sha1" if len(oid) == 40 else "sha256", blob).hexdigest()
         if local != oid or bool(path.stat().st_mode & 0o111) != (mode == "100755"):
             changed.add(name)
     return sorted(changed)

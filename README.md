@@ -64,7 +64,12 @@ On Windows use `py -3.12` in place of `python3` if appropriate. You can
 take just `dist/assurance.pyz` to another machine and run the last three
 commands there with its local Python. Choose `--claude`, `--codex` or
 `--antigravity` to install for one client. **As of 0.2.0, `--all` includes
-Claude Code.** Use `--codex --antigravity` to keep the previous pair. Each installation copies the archive and registers
+Claude Code.** Use `--codex --antigravity` to keep the previous pair.
+If you chose `--all`, `assurance doctor` checks all three executables and
+returns a nonzero status if any is missing. You can ignore a missing client
+you don't use or remove just its hooks with the command shown.
+
+Each installation copies the archive and registers
 absolute commands using the current interpreter in isolated mode. The
 checkout and downloaded archive need not remain on disk. Keep the
 interpreter installed. Avoid a disposable virtual environment.
@@ -102,6 +107,17 @@ registrations untouched. Check again after upgrades.
 `/hooks` and look for `hekswerk_reviewer` in `/agents`. The reviewer has
 Bash access. See the [Claude Code guide](docs/claude.md) for permissions,
 background tasks and review after a directory change.
+
+Claude may decline to start the reviewer even when all seven hooks are
+installed. To allow automatic reviews, add this line to your personal
+`~/.claude/CLAUDE.md` or to the project's `CLAUDE.md` for that project alone.
+
+```text
+When hekswerk-assured asks for a review, you have my standing permission to start the hekswerk_reviewer subagent.
+```
+
+The installer leaves your instructions alone. Without standing permission,
+ask Claude to start the reviewer explicitly when you want a review.
 
 **Antigravity activation** uses the global customization directory shared
 with the App and IDE. Start a fresh local CLI, inspect `/hooks` and honor
@@ -245,7 +261,7 @@ Developed privately since 19 December 2026. Private history was squashed on
 publication. The trial records predate the public repository.
 See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
-The current source builds **0.2.0**. See the [isolated review guide](docs/isolated-review.md)
+The current source builds **0.2.1**. See the [isolated review guide](docs/isolated-review.md)
 for its prerequisites, data handling and separate trials. The table below
 describes the default path. The [archived trials](showcase/trials/verification.md)
 used 0.1.5.
@@ -262,7 +278,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.2.0 SHA-256 is `06ae2234f802cadbd1aeecf93d3e52d4e03c1eb1ccd62fd7d363cf8722a7e736`.
+0.2.1 SHA-256 is `ec7a1d9f06e38c3ed9a5a85977776a4b47b9a8bb2a468ea4525526c192404d9a`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

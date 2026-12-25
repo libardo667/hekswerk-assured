@@ -10,10 +10,12 @@ from .events import Event, Guidance, InvalidEvidence
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
 HOOKS = "settings.json"  # shared with every other personal setting
+CLIENT = "Claude Code"
 EXECUTABLE = "claude"
 EVENTS = ("UserPromptSubmit", "Stop", "StopFailure", "SubagentStop", "PreToolUse", "PostToolUse", "PostToolUseFailure")
 TRUST = ("Start a new Claude Code session, inspect /hooks for all seven assurance commands "
-         "and check that /agents lists hekswerk_reviewer. Sessions already open may keep earlier settings.")
+         "and check that /agents lists hekswerk_reviewer. For automatic delegation, give the "
+         "reviewer standing permission in CLAUDE.md. See the Claude Code activation guide.")
 DISPATCH = ("Use the Agent tool with subagent_type hekswerk_reviewer and run_in_background false. Never fork. "
             "If that role is unavailable, use a fresh general-purpose agent with the personal brief in "
             "$CLAUDE_CONFIG_DIR/agents/hekswerk_reviewer.md (~/.claude by default). "

@@ -53,15 +53,19 @@ def inside(base, path):
     return path != base and path.is_relative_to(base) and not path.relative_to(base).parts[0].startswith(".")
 
 
+def locate(base, directory, hint):
+    """Expand supported home prefixes before resolving relative tool paths."""
+    for prefix in ("~/", "$HOME/", "${HOME}/"):
+        if hint.startswith(prefix):
+            return base / hint[len(prefix):]
+    return Path(directory) / hint
+
+
 def repositories(base, event):
     """Walk up to a Git marker, never down from an ancestor."""
     seen = set()
     for hint in (event.cwd, *event.targets):
-        for prefix in ("~/", "$HOME/", "${HOME}/"):
-            if hint.startswith(prefix):
-                hint = str(base / hint[len(prefix):])
-                break
-        path = Path(event.cwd) / hint
+        path = locate(base, event.cwd, hint)
         if not inside(base, path):
             continue
         try:
