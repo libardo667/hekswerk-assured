@@ -6,7 +6,7 @@ import re
 import tomllib
 
 from . import scope
-from .events import Event, Guidance, InvalidEvidence
+from .events import Event, Guidance, InvalidEvidence, command_directory
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.toml"
@@ -117,6 +117,7 @@ def normalize(raw: dict) -> Event | None:
         if not isinstance(params, dict):
             raise ValueError("invalid Codex tool_input")
         command = _string(params, "command")
+        args["tool_cwd"] = command_directory(raw, params)
     except ValueError as error:
         raise InvalidEvidence(Event("command", **args), error) from error
     output = raw.get("tool_response")

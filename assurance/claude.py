@@ -5,7 +5,7 @@ import re
 
 from .antigravity import declares
 from . import scope
-from .events import Event, Guidance, InvalidEvidence
+from .events import Event, Guidance, InvalidEvidence, command_directory
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
@@ -110,6 +110,7 @@ def normalize(raw: dict) -> Event | None:
         if not isinstance(params, dict):
             raise ValueError("invalid Claude tool_input")
         command = _string(params, "command")
+        args["tool_cwd"] = command_directory(raw, params)
         if name == "PostToolUseFailure":
             return Event("command", **args, command=command, output=str(raw.get("error") or ""), failed=True)
         result = raw.get("tool_response")

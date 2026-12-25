@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2 · 25 December 2026
+
+A passing command in another checkout could clear a failed command with
+the same text. All three clients now require a retry in the same resolved
+working directory. Equivalent paths to that directory still count.
+The comparison uses the location reported by the host.
+
 ## 0.2.1 · 25 December 2026
 
 - Give Claude Code users a copyable permission line during activation.
