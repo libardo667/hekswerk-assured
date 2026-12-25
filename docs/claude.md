@@ -6,6 +6,17 @@ Targeted the locally installed Linux Claude Code 2.1.357. Event shapes below wer
 
 `install --claude` merges seven command hooks into `$CLAUDE_CONFIG_DIR/settings.json` (default `~/.claude/settings.json`) and adds `agents/hekswerk_reviewer.md`. Other settings and hooks in the file are kept. The private install record holds a copy of the original settings file, so treat it like the settings themselves. Start a new session, inspect `/hooks` and check that `/agents` lists the reviewer.
 
+Claude may decline to start the reviewer even when all seven hooks are
+installed. To allow automatic reviews, add this line to your personal
+`~/.claude/CLAUDE.md` or to the project's `CLAUDE.md` for that project alone.
+
+```text
+When hekswerk-assured asks for a review, you have my standing permission to start the hekswerk_reviewer subagent.
+```
+
+The installer leaves your instructions alone. Without standing permission,
+ask Claude to start the reviewer explicitly when you want a review.
+
 | Native event | What the adapter does |
 |---|---|
 | `UserPromptSubmit` | Capture the starting snapshot. A message sent while Claude works and a background completion repeat the same `prompt_id`, so neither resets the baseline. |
@@ -30,5 +41,4 @@ the starting directory and a digest of the prompt ID.
 
 - There is no event for pressing Escape outside a running tool. The pending record stays until the next prompt replaces it.
 - The reviewer role omits editing tools but has Bash. Only its instructions stop a shell command from writing. Snapshots can detect some of these edits.
-- Claude is normally told to start subagents only when the user asks. Without standing permission in the user's `CLAUDE.md` it may decline the delegation, which leaves the review incomplete.
 - Hooks in this file also run in print mode. `--all` includes Claude.

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 · 25 December 2026
+
+- Give Claude Code users a copyable permission line during activation.
+  `assurance doctor` names each missing executable and explains how to
+  skip an unused client or remove just its hooks.
+- Expand `$HOME`, `${HOME}` and `~` before applying Codex's tool working
+  directory. A checkout named that way can now trigger review from home.
+- Keep command evidence attached to a resumed home review when Codex
+  reports a repository as the command's working directory. A failed
+  command can no longer disappear at that boundary.
+- Standalone isolated review compares tracked files in bounded chunks
+  even above the export limit. An omitted changed Python file makes the
+  review incomplete whether or not its edit was staged. The 32 KiB
+  per-file disclosure limit stays in place.
+
 ## 0.2.0 · 25 December 2026
 
 - [Claude Code](docs/claude.md) can request a reviewer, wait for background

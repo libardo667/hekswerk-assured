@@ -126,14 +126,13 @@ def safe(root, name):
     return path
 
 
-def content(path, size, hash_only=False):
+def content(path, size, *, fingerprint=None):
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
     with os.fdopen(os.open(path, flags), "rb") as stream:
         if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
             raise ValueError("not a file")
-        if not hash_only:
+        if fingerprint is None:
             return stream.read(size)
-        fingerprint = hashlib.sha256()
         while size:
             block = stream.read(min(size, 1024**2))
             if not block:
@@ -164,7 +163,7 @@ def snapshot(root, executable):
                 remaining -= info.st_size
                 if remaining < 0:
                     raise ValueError("snapshot byte limit")
-                data = content(path, info.st_size + 1, hash_only=True)
+                data = content(path, info.st_size + 1, fingerprint=hashlib.sha256())
                 if path.lstat().st_mtime_ns != info.st_mtime_ns:
                     raise ValueError("file changed while reading")
                 value = str(info.st_mode & 0o111) + data

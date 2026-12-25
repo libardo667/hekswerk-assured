@@ -47,8 +47,12 @@ class Installed(unittest.TestCase):
         self.setup_hooks()
         self.env["PATH"] = str(self.launcher.parent)
         diagnosis = self.cli("doctor", installed=True, ok=False)
-        for name in PROVIDERS:
-            self.assertIn(name + " executable absent from PATH", diagnosis)
+        for name, executable in (("codex", "codex"), ("antigravity", "agy"), ("claude", "claude")):
+            line = next((s for s in diagnosis.splitlines() if f"({executable}) not found" in s), "")
+            self.assertIn("skip this", line)
+            self.assertIn(f"assurance uninstall --{name}", line)
+        self.env["PATH"] = str(self.temp / "discovery")
+        self.assertNotIn("not found", self.cli("doctor", installed=True))
 
     def cli(self, *args, installed=False, ok=True):
         command = [str(self.launcher)] if installed else [sys.executable, "-m", "assurance"]
@@ -173,6 +177,48 @@ class Installed(unittest.TestCase):
                 target.write_text(client)
                 self.assertIn(" measure ", self.stop(client)["reason"])
         self.assertEqual(len(list(sessions.glob("*.request"))), 2)
+
+    def test_codex_expands_home_before_resolving_tool_directory(self):
+        self.setup_hooks()
+        repo = self.temp / "projects" / "my app"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for i, prefix in enumerate((self.temp.as_posix(), "$HOME", "${HOME}", "~")):
+            with self.subTest(prefix=prefix):
+                session = str(i)
+                self.start("codex", session=session)
+                path = '~/"projects/my app"' if prefix == "~" else f'"{prefix}/projects/my app"'
+                self.before("codex", cmd=f"git -C {path} status", session=session, tool_cwd=str(self.temp))
+                (repo / "result").write_text(session)
+                reason = self.stop("codex", session=session).get("reason", "")
+                self.assertIn("projects/my app/result", reason)
+
+    def test_codex_resumed_review_accounts_for_repository_commands(self):
+        self.setup_hooks()
+        repo = self.temp / "work"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        for i, (fail_turn, outcome) in enumerate((("t", "review_reported"), ("resume", "incomplete"))):
+            with self.subTest(fail_turn=fail_turn):
+                session = str(i)
+                self.start("codex", session=session)
+                self.before("codex", file=repo / "result", session=session)
+                (repo / "result").write_text(session)
+                reason = self.stop("codex", session=session)["reason"]
+                self.start("codex", session=session, turn="resume", prompt=reason)
+                self.reviewer("codex", self.tag(reason), session=session)
+                self.hook("codex", "PostToolUse", session=session, turn=fail_turn, cwd=str(repo),
+                          tool_name="Bash", tool_input={"command":"make check"}, tool_response="Exit code: 1")
+                token = reason.split("]")[0].split()[-1]
+                tag = "assured-check-" + token
+                marker = f"assured-{token} checked passed"
+                for cmd, output in [("probe " + tag, tag + ' [["a",true,true,true],["b",false,false,true]]'),
+                                    ("echo " + marker, marker)]:
+                    self.hook("codex", "PostToolUse", session=session, turn="resume", tool_name="Bash",
+                              tool_input={"command": cmd}, tool_response=output)
+                self.assertFalse(self.stop("codex", True, session=session, turn="resume"))
+                status = self.cli("status", installed=True)
+                self.assertEqual(status.count(outcome), 1, status)
+                if fail_turn == "resume":
+                    self.assertIn("failed command or contradictory observations", status)
 
     def test_home_turn_covers_first_write_and_survives_roaming(self):
         self.setup_hooks()

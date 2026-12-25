@@ -11,6 +11,7 @@ from .events import Event, Guidance, InvalidEvidence
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.toml"
 HOOKS = "hooks.json"
+CLIENT = "Codex CLI"
 EXECUTABLE = "codex"
 TRUST = ("Open /hooks in a new local Codex session. Inspect and trust all six "
          "assurance commands, including Interrupt. Keep hooks and subagents enabled.")
@@ -92,7 +93,9 @@ def normalize(raw: dict) -> Event | None:
         hints = scope.targets(raw.get("tool_name"), raw.get("tool_input"))
         tool_dir = raw.get("tool_cwd")
         if isinstance(tool_dir, str) and tool_dir:
-            hints = (tool_dir, *(str(Path(tool_dir) / hint) for hint in hints))
+            base = Path.home().resolve()
+            directory = scope.locate(base, args["cwd"], tool_dir)
+            hints = (str(directory), *(str(scope.locate(base, directory, hint)) for hint in hints))
         return Event("scope", **args, targets=hints)
     if name == "UserPromptSubmit":
         return Event("start", **args, prompt=_string(raw, "prompt"))

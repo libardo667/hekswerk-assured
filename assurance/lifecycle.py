@@ -275,8 +275,16 @@ def handle(home, provider, adapter, raw, git, build=None):
     if not deferred and provider == "codex" and event.kind in ("scope", "command"):
         # Some tools expose their own cwd. Only follow a matching home turn.
         key = digest(encode([provider, event.session, str(base)]))
-        pending = read(home / "sessions" / (key + ".current"))
-        deferred = bool(pending and pending.get("turn") == digest(event.turn))
+        session = home / "sessions" / (key + ".json")
+        pending = read(session.with_suffix(".current"))
+        turn = digest(event.turn)
+        deferred = bool(pending and pending.get("turn") == turn)
+        # Reentry binds a new turn ID to the existing review generation.
+        # The original ID remains in .current for cancellation and race checks.
+        if not deferred and pending and session.with_suffix(".review").exists():
+            active = load(session)
+            deferred = bool(active and active["generation"] == pending
+                            and active["status"] == "review_requested" and active["turn"] == turn)
     if deferred:
         if any(base.is_relative_to(p) for p in prefs["exclude"]):
             return

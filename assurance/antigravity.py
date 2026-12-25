@@ -9,6 +9,7 @@ from .events import Event, Guidance, InvalidEvidence
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
 HOOKS = "hooks.json"
+CLIENT = "Antigravity CLI"
 EXECUTABLE = "agy"
 TRUST = ("Restart agy, inspect /hooks and check the personal reviewer file. "
          "Subagent-only roles may be hidden in agy agents. Global configuration "

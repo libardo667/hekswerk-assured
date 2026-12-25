@@ -181,6 +181,31 @@ class Blind(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reviewer.answer(encode(extra)+encode(item)+encode(end))
 
+    def test_standalone_changed_python_must_be_accounted_for_even_above_export_limit(self):
+        git(self.root, "init")
+        large = self.root / "large.py"
+        large.write_bytes(b"n=1" + b" " * (1024**2 + 5))
+        git(self.root, "add", ".")
+        git(self.root, "commit", "-m", "origin")
+        exe = shutil.which("git")
+
+        def check():
+            snap = workspace.snapshot(self.root, exe)
+            paths = measurement.pending(self.root, exe, snap)
+            result, _ = blind.review(self.root, exe, snap, paths, REQUEST, "standard",
+                                     model, {}, lambda: None)
+            return result["status"]
+
+        self.assertEqual(check(), "matched")
+        large.write_bytes(large.read_bytes()[:-1] + b"9")
+        for stage in (False, True):
+            with self.subTest(staged=stage):
+                self.runner.reset_mock()
+                if stage:
+                    git(self.root, "add", "large.py")
+                self.assertEqual(check(), "incomplete")
+                self.runner.assert_not_called()
+
     def test_standalone_selection_without_git_clean_filters(self):
         git(self.root, "init")
         git(self.root, "add", ".")
