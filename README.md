@@ -1,6 +1,6 @@
 # hekswerk-assured
 
-Independent review and behavioral checks for Codex CLI and Antigravity CLI.<br>
+Independent review and behavioral checks for Claude Code, Codex CLI and Antigravity CLI.<br>
 For developers who delegate code changes and want evidence that the result works.<br>
 [Download the ZIP](https://github.com/libardo667/hekswerk-assured/archive/refs/heads/main.zip), extract it and open `START-HERE.html` to try the delivery experiment.
 
@@ -10,11 +10,19 @@ agreed. They both counted entries in a results list. An independent check
 counted how often the application actually contacted the delivery service.
 
 hekswerk-assured brings independent review into everyday work with
-**Codex CLI and Antigravity CLI**. When code changes, it asks a fresh
+**Claude Code, Codex CLI and Antigravity CLI**. By default, when code changes, it asks a fresh
 reviewer to predict where a plausible mistake would show up. The original
 agent then measures the actual behavior, investigates discrepancies and
 can repair confirmed defects. The tool checks whether the reported
 measurements match the prediction on the version being reviewed.
+
+**Who runs the check?** With [isolated review](docs/isolated-review.md)
+enabled, a reviewer commits to answers before seeing code. A separate
+reviewer writes a check without the answer key. Assurance runs it against
+two versions in disposable sandboxes and compares the observations itself.
+This path requires Linux and Codex and currently runs Python probes only.
+It sends the request and selected source to Codex, including when invoked
+from Antigravity. It requires explicit opt-in. Claude Code uses its own reviewer.
 
 **In the [0.1.5 trials](showcase/trials/verification.md), 4 of 6 submissions
 passed both an independent behavior check and a review of the final work.**
@@ -54,8 +62,9 @@ assurance doctor
 
 On Windows use `py -3.12` in place of `python3` if appropriate. You can
 take just `dist/assurance.pyz` to another machine and run the last three
-commands there with its local Python. Use `--codex` or `--antigravity` to
-choose one client. Each installation copies the archive and registers
+commands there with its local Python. Choose `--claude`, `--codex` or
+`--antigravity` to install for one client. **As of 0.2.0, `--all` includes
+Claude Code.** Use `--codex --antigravity` to keep the previous pair. Each installation copies the archive and registers
 absolute commands using the current interpreter in isolated mode. The
 checkout and downloaded archive need not remain on disk. Keep the
 interpreter installed. Avoid a disposable virtual environment.
@@ -75,18 +84,24 @@ interpreter installed. Avoid a disposable virtual environment.
   absolute paths. The manifest remembers the original targets across
   upgrades and removal. To move a registration, uninstall it first.
 - Only install in directories you control. The installer writes merged
-  JSON, reviewer files and its own runtime. It does not change settings,
+  JSON, reviewer files and its own runtime. It preserves unrelated settings,
   trust records, instruction files or existing agent bodies. JSON layout
   may be normalized. It refuses to overwrite a conflicting name, a
   modified owned file, a symlinked hooks file or agents directory, or
   invalid JSON.
 
 **Codex activation** requires a new local session. In `/hooks` inspect
-and approve the five user commands for UserPromptSubmit, Stop, Interrupt,
+and approve the six user commands for UserPromptSubmit, PreToolUse, Stop, Interrupt,
 SubagentStop and PostToolUse. Each should use your Python with `-I -S`,
 the installed archive, data path, provider and build identifier. A
 modified or untrusted entry is skipped until approved. Leave other
 registrations untouched. Check again after upgrades.
+
+**Claude Code activation** uses `settings.json` in `~/.claude` or
+`CLAUDE_CONFIG_DIR`. Start a new session, inspect the seven commands in
+`/hooks` and look for `hekswerk_reviewer` in `/agents`. The reviewer has
+Bash access. See the [Claude Code guide](docs/claude.md) for permissions,
+background tasks and review after a directory change.
 
 **Antigravity activation** uses the global customization directory shared
 with the App and IDE. Start a fresh local CLI, inspect `/hooks` and honor
@@ -96,7 +111,24 @@ skips identified App and IDE transcript paths. Check the
 [Codex](docs/codex.md) and [Antigravity](docs/antigravity.md) notes for
 precedence, permission limits, context inheritance and host diagnostics.
 
-## Ordinary use
+## Starting from home
+
+Start a conversation in your home directory and identify an existing Git
+checkout before editing. A direct file edit, a literal shell path or a command
+like `git -C "$HOME/projects/my app" status` can identify it. Use the same
+approach for each linked worktree. Assured takes a baseline before the tool
+runs. At the end of the turn it requests one review covering changes across
+those checkouts. A reference checkout with no changes stays out of the request.
+
+The hook never inventories home. It looks up Git markers from tool paths
+in non-hidden top-level directories under home. Standard exclusions apply.
+Start inside the repository for isolated review.
+Commands that compute paths, create a checkout and edit it in one step, or
+use tools without a matching hook can escape detection. For those cases
+and non-Git work, start inside the project. Check `assurance status` for
+the checkout count. `no_checkout` means no eligible checkout was captured.
+
+## Ordinary use with the default reviewers
 
 Open a repository as usual. On a user turn the hook fingerprints the
 workspace. Normal completion with a different snapshot triggers a request
@@ -148,7 +180,7 @@ assurance policy lightweight
 assurance policy standard
 ```
 
-Preferences apply across both providers. Changes disarm outstanding rounds.
+These settings apply across all three clients. Changes disarm outstanding rounds.
 Enable restores the selected policy. If it is off, choose another level.
 An exclusion skips the whole discovered root if it overlaps that path.
 Use the exact same resolved path to undo it. Administrative changes support
@@ -205,7 +237,7 @@ restored byte for byte. Conflicting edits stop the operation. Empty parent
 directories, preferences, session records, backups and any native trust
 records can remain. Keep the private data directory for recovery or remove
 its product-owned files after reviewing them if no longer needed. Backups
-can contain existing hook commands and must stay private.
+can contain the full Claude settings file and existing hook commands. Keep them private.
 
 ## Compatibility and evaluation
 
@@ -213,23 +245,24 @@ Developed privately since 19 December 2026. Private history was squashed on
 publication. The trial records predate the public repository.
 See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
-The current source builds **0.1.6**. It corrects Windows launcher removal,
-closes the sample SQLite connections explicitly and writes consistent ZIP
-metadata across platforms. The [live trials](showcase/trials/verification.md)
-used 0.1.5. No new model results are claimed for this maintenance release.
+The current source builds **0.2.0**. See the [isolated review guide](docs/isolated-review.md)
+for its prerequisites, data handling and separate trials. The table below
+describes the default path. The [archived trials](showcase/trials/verification.md)
+used 0.1.5.
 
 | Surface | Evidence and limits |
 |---|---|
-| Linux x86-64, Python 3.12, Git 2.43 | Tested install, removal, rollback, event replay, snapshots, user launcher and both native discovery paths |
-| [GitHub Actions](https://github.com/libardo667/hekswerk-assured/actions/workflows/verify.yml) | Python 3.13 on Linux, macOS and Windows, plus 3.11 on Linux. Checks the runtime digest, both event protocols, installation, rollback, removal and offline tests. See each job for its result and skips |
+| Linux x86-64, Python 3.12, Git 2.43 | Tested install, removal, rollback, event replay, snapshots, user launcher and native Codex and Antigravity discovery |
+| [GitHub Actions](https://github.com/libardo667/hekswerk-assured/actions/workflows/verify.yml) | Python 3.13 on Linux, macOS and Windows, plus 3.11 on Linux. Checks the runtime digest, all three provider adapters, installation, rollback, removal and offline tests. See each job for its result and skips |
 | Codex CLI 0.179.0 | Native discovery, packaged replays and a trusted Stop continuation that triggered delegation during [whole-release review](docs/results.md#codex-whole-release-review). New commands require approval |
+| Claude Code 2.1.357 | Linux event captures and packaged hook replays. The original model trials predate this adapter. See [Claude Code](docs/claude.md) |
 | Antigravity CLI 1.6.0 and 1.6.1 | Native configuration validation, role-filter probe and live 1.6.1 completion with a reviewer message and post-review check. See [live results](docs/results.md) |
 | macOS, Windows | Hosted OS tests use simulated agent events. Live client discovery, native trust and model behavior remain unverified on these systems. Use default command shells. Custom PowerShell hooks may require different quoting |
 | Other clients, cloud and remote workers | Outside the tested surface. Agent Plugins 1.1 uses different event shapes and capabilities |
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.1.6 SHA-256 is `81a4704fe910e0480908ce4b453a18d13dac8d32f7c19a60e0d4f3b06d1bf575`.
+0.2.0 SHA-256 is `06ae2234f802cadbd1aeecf93d3e52d4e03c1eb1ccd62fd7d363cf8722a7e736`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

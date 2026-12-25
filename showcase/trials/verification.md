@@ -185,8 +185,8 @@ the predefined scoring criteria.
 The archived runtime and installed runtime matched SHA-256
 `997b4590780f0368fb24f72988458b7e8ed262ee8888b5490dec21cff9860150`.
 For that exact Linux artifact use the [0.1.5 source](https://github.com/libardo667/hekswerk-assured/archive/8e700aef58047551e7476687850fc5d82e002c94.zip).
-The current [protocol replay](command_evidence.py) checks the 0.1.6 digest
-and repeats the same synthetic controls against the maintenance build.
+The current [protocol replay](command_evidence.py) checks the current source build digest
+and repeats the same synthetic controls against its default review path.
 The [application replay](replay.py) uses the [original SQLite input](reopen-0.1.5.txt)
 to keep the historical submissions unchanged. Its connections can prevent
 temporary file cleanup on Windows. Use Linux for the historical replay.

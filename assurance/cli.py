@@ -10,10 +10,11 @@ import time
 
 from . import installation as install
 from . import lifecycle
+from . import measurement
 from .policy import ROUNDS
 from .storage import atomic, data_home, encode, locked, preferences, read
 
-VERSION = "0.1.6"
+VERSION = "0.2.0"
 
 
 def parser():
@@ -33,6 +34,18 @@ def parser():
             p.add_argument("workspace", type=Path)
     for action in ("status", "doctor"):
         sub.add_parser(action)
+    p = sub.add_parser("blind", help="isolated Codex review of a request on stdin")
+    p.add_argument("--policy", choices=measurement.blind.BUDGET)
+    p.add_argument("--dual", action="store_true", help="always commission two interpretations")
+    p = sub.add_parser("measure", help="execute a pending isolated review")
+    p.add_argument("ticket")
+    for action in ("blind-enable", "blind-disable"):
+        p = sub.add_parser(action, help="configure isolated reviews in this workspace")
+        p.add_argument("--dry-run", action="store_true")
+        if action == "blind-enable":
+            p.add_argument("--codex", required=True, action="store_true",
+                           help="allow Codex to review the request and selected code from Codex CLI and Antigravity CLI")
+    sub.add_parser("live", help="operator-only public HTTPS observation outside review")
     p = sub.add_parser("hook")
     p.add_argument("provider", choices=install.ADAPTERS)
     p.add_argument("build")
@@ -61,6 +74,7 @@ def hook(home, args):
         # Never echo a transcript, prompt, file content, tool result or traceback.
         category = type(error).__name__
         if isinstance(error, ValueError) and str(error) in {
+            "repository limit", "start isolated review inside the repository",
             "snapshot byte limit", "file limit", "snapshot time limit", "oversized event",
             "missing workspace", "invalid state integrity", "state inside workspace",
             "outdated registration", "Git unavailable at install", "refusing a filesystem or home root",
@@ -86,8 +100,26 @@ def status(home, doctor):
     if active:
         print("Installed build", active[:16])
         print("Registration alone does not confirm native approval or a successful review.")
-    print("Preferences", json.dumps(preferences(home)))
+    prefs = preferences(home)
+    scopes = prefs.pop("isolated", {})
+    print("Preferences", json.dumps(prefs))
+    print("Isolated Codex review workspaces", len(scopes))
     problems = []
+    if scopes:
+        try:
+            root = measurement.workspace.discover(str(Path.cwd()))
+        except ValueError:
+            print("No reviewable workspace here")
+        else:
+            account = scopes.get(measurement.digest(str(root)))
+            print("Isolated review here (Codex CLI and Antigravity CLI)", "configured" if account else "not configured")
+            if doctor and account:
+                try:
+                    measurement.box.preflight()
+                    if not all(Path(account[key]).is_file() for key in ("binary", "auth")):
+                        problems.append("isolated Codex executable or file sign-in absent")
+                except (ValueError, KeyError, OSError):
+                    problems.append("isolated sandbox or account configuration unavailable")
     for name, adapter in install.ADAPTERS.items():
         prior = installed.get("providers", {}).get(name)
         if not prior:
@@ -99,10 +131,10 @@ def status(home, doctor):
             print(adapter.TRUST)
             if folder != adapter.home().resolve():
                 problems.append(name + " config location differs from this environment")
-            if not shutil.which("agy" if name == "antigravity" else "codex"):
+            if not shutil.which(adapter.EXECUTABLE):
                 problems.append(name + " executable absent from PATH")
             try:
-                install.merge(name, read(folder / "hooks.json"), prior["hooks"], True)
+                install.merge(name, read(folder / adapter.HOOKS), prior["hooks"], True)
                 if install.content_id(install.original(folder / adapter.AGENT)) != prior["agent"]:
                     problems.append(name + " agent missing or edited")
             except (ValueError, KeyError, TypeError, AttributeError, OSError):
@@ -132,6 +164,8 @@ def status(home, doctor):
                 continue
             print(state["provider"], path.stem[:10], state["status"], source, version[:16], "rounds", state["round"],
                   "previous", state["previous"], "snapshot", state.get("last", "")[:12])
+            if "checkouts" in state:
+                print("Home turn, Git checkouts tracked", state["checkouts"])
             if state["history"] and state["history"][-1].get("issue"):
                 print("Review gap", state["history"][-1]["issue"])
             if doctor and ("busy_stops" in state or "stop_signal" in state):
@@ -153,16 +187,31 @@ def main():
             return hook(home, args)
         if action in ("status", "doctor"):
             return status(home, action == "doctor")
+        if action == "measure":
+            return measurement.display(measurement.measure(home, args.ticket))
+        if action == "blind":
+            return measurement.display(measurement.standalone(home, args.policy, args.dual))
+        if action == "live":
+            from . import live
+            return live.run()
         with nullcontext() if args.dry_run else locked(home / "install.lock"):
             if action == "rollback":
-                return install.rollback(home, args.dry_run)
+                install.rollback(home, args.dry_run)
+                if not args.dry_run:
+                    measurement.purge(home)
+                return
             if action in ("install", "uninstall"):
                 selected = [k for k in install.ADAPTERS if args.all or getattr(args, k)]
                 if not selected and action == "install":
-                    raise ValueError("choose --codex, --antigravity or --all")
-                return install.change(home, selected or install.ADAPTERS, action == "uninstall", args.dry_run)
+                    raise ValueError("choose --codex, --antigravity, --claude or --all")
+                install.change(home, selected or install.ADAPTERS, action == "uninstall", args.dry_run)
+                if action == "uninstall" and not args.dry_run:
+                    measurement.purge(home)
+                return
             prefs = preferences(home)
-            if action == "policy":
+            if action in ("blind-enable", "blind-disable"):
+                measurement.configure(home, prefs, action == "blind-enable")
+            elif action == "policy":
                 prefs["policy"] = args.level
             elif action in ("enable", "disable"):
                 prefs["enabled"] = action == "enable"
@@ -171,10 +220,15 @@ def main():
                 path = str(args.workspace.expanduser().resolve())
                 (excluded.add if action == "exclude" else excluded.discard)(path)
                 prefs["exclude"] = sorted(excluded)
-            print(json.dumps(prefs))
+            print(json.dumps({k: v for k, v in prefs.items() if k != "isolated"}))
             if not args.dry_run:
                 # Any user policy transition disarms outstanding continuations.
                 atomic(home / "epoch", encode(secrets.token_hex(16)))
                 atomic(home / "preferences.json", encode(prefs))
-    except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+                measurement.purge(home)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as error:
+        if action in {"measure", "blind"}:
+            message = str(error) if type(error) is ValueError else type(error).__name__
+            print(json.dumps({"status":"incomplete", "reason":message[:160]}))
+            raise SystemExit(2)
         sys.exit(f"assurance: {error}")

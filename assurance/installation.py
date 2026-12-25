@@ -12,11 +12,11 @@ import sys
 import time
 import zipfile
 
-from . import antigravity, codex
+from . import antigravity, claude, codex
 from .policy import BRIEF
 from .storage import atomic, digest, encode, read, unique
 
-ADAPTERS = {"codex": codex, "antigravity": antigravity}
+ADAPTERS = {"codex": codex, "antigravity": antigravity, "claude": claude}
 
 
 def package():
@@ -69,7 +69,7 @@ def unpack(data):
 def decode(data):
     obj = {} if data is None else json.loads(data, object_pairs_hook=unique)
     if not isinstance(obj, dict):
-        raise ValueError("hooks.json needs an object")
+        raise ValueError("hook configuration needs an object")
     # json.loads accepts NaN and infinities, which cannot be written as JSON.
     encode(obj)
     return obj
@@ -79,7 +79,7 @@ def merge(name, current, registration, remove=False, positions=None):
     # Preserve the registration's slot across upgrades. Codex approvals can
     # depend on the group index, including those of unrelated handlers.
     positions = {} if positions is None else positions
-    if name == "codex":
+    if "hooks" in registration:  # Codex and Claude group handlers by event
         hooks = current.setdefault("hooks", {})
         for event, groups in registration["hooks"].items():
             items = hooks.setdefault(event, [])
@@ -108,6 +108,15 @@ def merge(name, current, registration, remove=False, positions=None):
             else:
                 current[key] = value
     return positions
+
+
+def render(config):
+    # Keep the owner's text readable. Escape only what UTF-8 cannot carry.
+    text = json.dumps(config, indent=2, ensure_ascii=False) + "\n"
+    try:
+        return text.encode()
+    except UnicodeEncodeError:
+        return (json.dumps(config, indent=2) + "\n").encode()
 
 
 def content_id(data):
@@ -234,7 +243,7 @@ def change(home, selected, remove, dry):
         if not directory.is_absolute():
             raise ValueError("provider configuration path must be absolute")
         directory = directory.resolve()
-        hooks = directory / "hooks.json"
+        hooks = directory / adapter.HOOKS
         agent = directory / adapter.AGENT
         before = plan.inspect(hooks)
         current = decode(before)
@@ -249,14 +258,14 @@ def change(home, selected, remove, dry):
         if remove:
             original_bytes = unpack(prior["original"])
             pristine = decode(original_bytes)
-            if name == "codex":
+            if "hooks" in prior["hooks"]:
                 for event, groups in pristine.get("hooks", {}).items():
                     if groups == [] and event in prior["hooks"]["hooks"]:
                         current["hooks"].setdefault(event, [])
-            if name == "codex" and not current["hooks"] and "hooks" not in pristine:
+            if "hooks" in prior["hooks"] and not current["hooks"] and "hooks" not in pristine:
                 del current["hooks"]
             output = (original_bytes if encode(current) == encode(pristine)
-                      else (json.dumps(current, indent=2) + "\n").encode())
+                      else render(current))
             plan.add(hooks, output)
             plan.add(agent, None)
             del registry[name]
@@ -271,7 +280,7 @@ def change(home, selected, remove, dry):
             if encode(current) != encode(previous):
                 if name == "antigravity":
                     current = {k: current[k] for k in previous if k in current} | current
-                plan.add(hooks, (json.dumps(current, indent=2) + "\n").encode())
+                plan.add(hooks, render(current))
             registry[name] = dict(home=str(directory), agent=digest(definition), hooks=registration,
                                   original=prior["original"] if prior else b64(before))
             print(name, adapter.TRUST)

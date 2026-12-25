@@ -6,11 +6,11 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = '81a4704fe910e0480908ce4b453a18d13dac8d32f7c19a60e0d4f3b06d1bf575'
+expected = '06ae2234f802cadbd1aeecf93d3e52d4e03c1eb1ccd62fd7d363cf8722a7e736'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
-    raise ValueError(f'Use the frozen 0.1.6 build. Expected {expected}, got {actual}')
-print('Verified 0.1.6 SHA-256', actual)
+    raise ValueError(f'Use the frozen 0.2.0 build. Expected {expected}, got {actual}')
+print('Verified 0.2.0 SHA-256', actual)
 sys.path.insert(0, str(archive))
 from assurance import lifecycle
 from assurance.events import Event
@@ -33,7 +33,7 @@ def trial(root, provider, mode):
         if not lifecycle.observe(state, event(*args, **kwargs), root, None):
             raise ValueError('Unexpected rejection')
 
-    if provider == 'codex':
+    if provider in ('codex', 'claude'):
         record('reviewer', signal='child_result', output=message)
     else:
         record('reviewer', signal='dispatch', output='started')
@@ -62,7 +62,7 @@ def trial(root, provider, mode):
 
 
 if __name__ == '__main__':
-    for provider in ('codex', 'antigravity'):
+    for provider in ('codex', 'antigravity', 'claude'):
         for mode in ('matching', 'missing', 'unrelated', 'failed', 'absent', 'wrong', 'weak', 'old', 'swap'):
             with tempfile.TemporaryDirectory() as work:
                 # Direct lifecycle calls need the resolved root normally supplied by discover().

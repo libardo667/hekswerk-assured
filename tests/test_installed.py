@@ -12,7 +12,8 @@ import unittest
 from evaluation import create
 
 SOURCE = Path(__file__).resolve().parents[1]
-PROVIDERS = ("codex", "antigravity")
+PROVIDERS = ("codex", "antigravity", "claude")
+ALL = len(PROVIDERS)
 
 
 class Installed(unittest.TestCase):
@@ -23,9 +24,10 @@ class Installed(unittest.TestCase):
         self.data = self.temp / "hekswerk-assured"
         self.cx = self.temp / "custom codex"
         self.ag = self.temp / ".gemini/config"
+        self.cl = self.temp / "custom claude"
         self.env = {**os.environ, "HOME": str(self.temp), "USERPROFILE": str(self.temp),
                     "XDG_CONFIG_HOME": str(self.temp / ".config"),
-                    "CODEX_HOME": str(self.cx), "ASSURANCE_HOME": str(self.data),
+                    "CODEX_HOME": str(self.cx), "CLAUDE_CONFIG_DIR": str(self.cl), "ASSURANCE_HOME": str(self.data),
                     "ASSURANCE_BIN": str(self.data / "bin")}
         for key in ("ANTIGRAVITY_HOME", "GEMINI_HOME", "ANTIGRAVITY_CONFIG_DIR", "AGY_HOME", "ASSURANCE_ANTIGRAVITY_HOME"):
             self.env.pop(key, None)
@@ -35,7 +37,7 @@ class Installed(unittest.TestCase):
         # of host installations and fail if either placeholder is invoked.
         tools = self.temp / "discovery"
         tools.mkdir()
-        for name in ("codex", "agy"):
+        for name in ("codex", "agy", "claude"):
             stub = tools / (name + ".cmd" if os.name == "nt" else name)
             stub.write_text("exit /b 99\n" if os.name == "nt" else "#!/bin/sh\nexit 99\n")
             stub.chmod(0o700)
@@ -60,11 +62,17 @@ class Installed(unittest.TestCase):
         self.registry = json.loads((self.data / "install.json").read_text())["providers"]
 
     def hook(self, provider, event, session="test", turn="t", errors=False, **fields):
-        codex = provider == "codex"
-        if codex:
+        if provider != "antigravity":
+            if provider == "claude" and event == "Interrupt":
+                event = "PostToolUseFailure"
+                fields = dict(tool_name="Bash", tool_input={"command": "sleep"}, error="", is_interrupt=True)
             program = self.registry[provider]["hooks"]["hooks"][event][0]["hooks"][0]["command"]
-            body = dict(hook_event_name=event, session_id=session, turn_id=turn,
-                        cwd=str(self.cwd), permission_mode="default")
+            body = dict(hook_event_name=event, session_id=session, cwd=str(self.cwd),
+                        permission_mode="default")
+            # Claude never reuses a prompt_id for a task in another workspace.
+            body.update({"prompt_id": turn + str(self.cwd)} if provider == "claude" else {"turn_id": turn})
+            if provider == "claude" and isinstance(fields.get("tool_response"), str):
+                fields["tool_response"] = {"stdout": fields["tool_response"], "stderr": "", "interrupted": False}
             if event == "Stop":
                 body.update(stop_hook_active=False, last_assistant_message="done")
             if event == "UserPromptSubmit":
@@ -88,11 +96,11 @@ class Installed(unittest.TestCase):
         return json.loads(result.stdout or "{}")
 
     def start(self, p, **kw):
-        return self.hook(p, "UserPromptSubmit" if p == "codex" else "PreInvocation", **kw)
+        return self.hook(p, "UserPromptSubmit" if p != "antigravity" else "PreInvocation", **kw)
 
     def stop(self, p, continued=False, **kw):
         if continued:
-            kw.update({"stop_hook_active": True} if p == "codex" else
+            kw.update({"stop_hook_active": True} if p != "antigravity" else
                       {"executionNum": 1, "continuationActive": True})
         return self.hook(p, "Stop", **kw)
 
@@ -102,7 +110,7 @@ class Installed(unittest.TestCase):
 
     def reviewer(self, p, tag="", session="test", pair='[["a",true,true],["b",false,true]]'):
         prediction = "\n" + tag.replace("assured-review-", "assured-pair-") + " " + pair if pair else ""
-        if p == "codex":
+        if p != "antigravity":
             return self.hook(p, "SubagentStop", session=session, agent_id="child", agent_type="hekswerk_reviewer",
                              stop_hook_active=False, last_assistant_message=tag + " clean" + prediction)
         self.hook(p, "PostToolUse", session=session, toolCall={"name":"invoke_subagent",
@@ -113,7 +121,7 @@ class Installed(unittest.TestCase):
                       "Message":tag + " final findings" + prediction}}, result="sent")
 
     def command(self, p, cmd, output, session="test"):
-        if p == "codex":
+        if p != "antigravity":
             return self.hook(p, "PostToolUse", session=session, tool_name="Bash", tool_input={"command":cmd},
                              tool_response=output, tool_use_id="1")
         return self.hook(p, "PostToolUse", session=session, toolCall={"name":"run_command",
@@ -126,6 +134,88 @@ class Installed(unittest.TestCase):
         marker = f"assured-{token} {outcome} passed"
         self.command(p, "echo " + marker, marker, session)
 
+    def before(self, p, cmd=None, file=None, **extra):
+        if p == "antigravity":
+            call = (dict(name="run_command", args={"CommandLine":cmd}) if cmd else
+                    dict(name="replace_file_content", args={"TargetFile":str(file)}))
+            return self.hook(p, "PreToolUse", toolCall=call, **extra)
+        if cmd:
+            return self.hook(p, "PreToolUse", tool_name="Bash", tool_input={"command":cmd}, **extra)
+        if p == "claude":
+            return self.hook(p, "PreToolUse", tool_name="Write", tool_input={"file_path":str(file)}, **extra)
+        patch = f"*** Begin Patch\n*** Add File: {file}\n+first\n*** End Patch"
+        return self.hook(p, "PreToolUse", tool_name="apply_patch", tool_input={"patch":patch}, **extra)
+
+    def test_isolated_opt_in_stays_with_authorized_clients(self):
+        from assurance.storage import digest, encode
+
+        self.setup_hooks()
+        repo = self.temp / "project"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        prefs = {"isolated": {digest(str(repo)): {"binary": "unused"}}}
+        (self.data / "preferences.json").write_bytes(encode(prefs))
+        sessions = self.data / "sessions"
+        for origin in (repo, self.temp):
+            with self.subTest(origin=origin):
+                self.cwd = origin
+                self.start("claude")
+                target = repo / "work"
+                self.before("claude", file=target)
+                target.write_text(origin.name)
+                reason = self.stop("claude")["reason"]
+                self.assertIn(self.tag(reason), reason)
+                self.assertIn("work", reason)
+                self.assertFalse(list(sessions.glob("*.request")))
+        self.cwd = repo
+        for client in ("codex", "antigravity"):
+            with self.subTest(client=client):
+                self.start(client)
+                target.write_text(client)
+                self.assertIn(" measure ", self.stop(client)["reason"])
+        self.assertEqual(len(list(sessions.glob("*.request"))), 2)
+
+    def test_home_turn_covers_first_write_and_survives_roaming(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            with self.subTest(p=p):
+                a, b = self.temp / (p + " reference"), self.temp / (p + " work")
+                for repo in (a, b):
+                    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+                preexisting = b / "before"
+                preexisting.write_text("someone else's work")
+                self.assertTrue(self.start(p))
+                self.before(p, cmd=f'cd "{a.as_posix()}"; ls')
+                file = b / "first"
+                self.before(p, file=file)
+                file.write_text("first")
+                self.before(p, cmd=f'cd "{b.as_posix()}"; ls')
+                self.before(p, cmd=f'cd "{a.as_posix()}"; echo fixed > second')
+                (a / "second").write_text("fixed")
+                (self.temp / "unrelated").touch()
+                reason = self.stop(p, **({"cwd":str(a)} if p == "claude" else {}))["reason"]
+                for f in (file, a / "second"):
+                    self.assertIn(f.relative_to(self.temp).as_posix(), reason)
+                for name in ("before", "unrelated"):
+                    self.assertNotIn("/"+name, reason)
+                self.reviewer(p, self.tag(reason))
+                self.attest(p, reason)
+                self.assertFalse(self.stop(p, True))
+        self.assertEqual(self.cli("status", installed=True).count("review_reported"), len(PROVIDERS))
+
+    def test_home_shell_baseline_precedes_edit_even_when_committed(self):
+        self.setup_hooks()
+        for p in PROVIDERS:
+            repo = self.temp / p
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            cmd = f'cd "{repo.as_posix()}"; echo changed > result'
+            self.start(p)
+            self.before(p, cmd=cmd)
+            (repo/"result").write_text("changed")
+            subprocess.run(["git","-C",str(repo),"add","result"], check=True)
+            subprocess.run(["git","-C",str(repo),"-c","user.name=Test","-c","user.email=test@example.com",
+                            "commit","-qm","first"], check=True)
+            self.assertIn(p + "/result", self.stop(p)["reason"])
+
     def test_required_user_input_stops_both_handoffs(self):
         self.setup_hooks()
         for p in PROVIDERS:
@@ -134,7 +224,7 @@ class Installed(unittest.TestCase):
                     agent = self.cx / "agents/hekswerk_reviewer.toml"
                     brief = tomllib.loads(agent.read_text(encoding="utf-8"))["developer_instructions"]
                 else:
-                    agent = self.ag / "agents/hekswerk_reviewer.md"
+                    agent = (self.ag if p == "antigravity" else self.cl) / "agents/hekswerk_reviewer.md"
                     brief = agent.read_text(encoding="utf-8")
                 self.assertIn("only the user", brief)
                 self.assertIn("return the blocking question to the parent", brief)
@@ -153,7 +243,7 @@ class Installed(unittest.TestCase):
                 self.command(p, "echo " + marker, marker)
                 self.assertFalse(self.stop(p, True))
                 self.assertFalse(self.stop(p, True))
-        self.assertEqual(self.cli("status", installed=True).count("review_unresolved"), 2)
+        self.assertEqual(self.cli("status", installed=True).count("review_unresolved"), ALL)
 
     def test_early_pause_prevents_review_without_poisoning_next_turn(self):
         self.setup_hooks()
@@ -162,7 +252,7 @@ class Installed(unittest.TestCase):
                 self.cwd = self.temp / p
                 self.cwd.mkdir()
                 start = self.start(p)
-                if p == "codex":
+                if p != "antigravity":
                     info = start["hookSpecificOutput"]
                     self.assertEqual(info["hookEventName"], "UserPromptSubmit")
                     text = info["additionalContext"]
@@ -179,7 +269,7 @@ class Installed(unittest.TestCase):
                 self.assertTrue(self.start(p, turn="next"))
                 (self.cwd / "second").touch()
                 self.assertIn("reason", self.stop(p, turn="next"))
-        self.assertEqual(self.cli("status").count("previous user_input_required"), 2)
+        self.assertEqual(self.cli("status").count("previous user_input_required"), ALL)
 
     def test_post_delivery_comparison_and_one_correction(self):
         self.setup_hooks()
@@ -208,7 +298,7 @@ class Installed(unittest.TestCase):
                 self.assertFalse(self.stop(p, True))
                 self.assertFalse(self.stop(p, True))
         doctor = self.cli("doctor", installed=True)
-        self.assertEqual(doctor.count("review_reported"), 2)
+        self.assertEqual(doctor.count("review_reported"), ALL)
         self.assertNotIn("secret-input", doctor)
         self.assertIn('"comparisons": 2', doctor)
 
@@ -243,7 +333,7 @@ class Installed(unittest.TestCase):
                     else:
                         self.assertFalse(retry)
         status = self.cli("status", installed=True)
-        self.assertEqual(status.count(" incomplete "), 8)
+        self.assertEqual(status.count(" incomplete "), min(10, 4 * ALL))  # status lists ten
         self.assertNotIn("review_reported", status)
 
     @unittest.skipUnless(shutil.which("node"), "JavaScript probes require Node")
@@ -282,8 +372,8 @@ console.log(process.argv[1], JSON.stringify(rows));
                     self.command(p, "echo " + marker, marker)
                     self.assertFalse(self.stop(p, True))
         status = self.cli("status", installed=True)
-        self.assertEqual(status.count("review_reported"), 2)
-        self.assertEqual(status.count("contradictory"), 2)
+        self.assertEqual(status.count("review_reported"), ALL)
+        self.assertEqual(status.count("contradictory"), ALL)
 
     def test_emitted_by_real_measurement_and_rechecked_after_repair(self):
         self.setup_hooks()
@@ -316,16 +406,18 @@ console.log(process.argv[1], JSON.stringify(rows));
                     else:
                         self.assertFalse(decision)
         doctor = self.cli("doctor", installed=True)
-        self.assertEqual(doctor.count("review_reported"), 2)
-        self.assertEqual(doctor.count('["repaired", "passed"]'), 2)
-        self.assertEqual(doctor.count('["clean", "passed"]'), 2)
+        self.assertEqual(doctor.count("review_reported"), ALL)
+        self.assertEqual(doctor.count('["repaired", "passed"]'), ALL)
+        self.assertEqual(doctor.count('["clean", "passed"]'), ALL)
 
     def test_roundtrip(self):
+        files = {self.cx: "hooks.json", self.ag: "hooks.json", self.cl: "settings.json"}
         for folder, text in [(self.cx, '{"hooks":{"Stop":[{"hooks":[{"command":"other"}]}]} }\n'),
-                             (self.ag, '{"custom":{"enabled":true}}\n')]:
+                             (self.ag, '{"custom":{"enabled":true}}\n'),
+                             (self.cl, '{"model":"opus","note":"caf\u00e9 \u2014 mine"}\n')]:
             folder.mkdir(parents=True)
-            (folder / "hooks.json").write_text(text)
-        before = {d:(d / "hooks.json").read_bytes() for d in (self.cx, self.ag)}
+            (folder / files[folder]).write_text(text, encoding="utf-8")
+        before = {d:(d / files[d]).read_bytes() for d in files}
         self.cli("install", "--all", "--dry-run")
         self.assertFalse(self.data.exists())
         self.setup_hooks()
@@ -338,7 +430,7 @@ console.log(process.argv[1], JSON.stringify(rows));
         self.cli("doctor", installed=True)
         self.cli("uninstall", installed=True)
         for folder, data in before.items():
-            self.assertEqual((folder / "hooks.json").read_bytes(), data)
+            self.assertEqual((folder / files[folder]).read_bytes(), data)
         self.assertFalse(self.launcher.exists())
         self.assertFalse((self.data / "assurance.pyz").exists())
 
@@ -437,11 +529,11 @@ console.log(process.argv[1], JSON.stringify(rows));
                     if p == "antigravity":
                         self.start(p, invocationNum=3, initialNumSteps=8)
                     decision = self.stop(p, turn="next")
-                    self.assertEqual(decision["decision"], "block" if p == "codex" else "continue")
+                    self.assertEqual(decision["decision"], "block" if p != "antigravity" else "continue")
                     self.assertIn(file, decision["reason"])
                     self.assertFalse(self.stop(p, True, turn="next"))
                     self.assertEqual(before, set(root.rglob("*")))
-        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 6)
+        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 3 * ALL)
 
     def test_directory_replacement_and_stale_review_evidence(self):
         from tests.test_workspace import git
@@ -469,7 +561,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                 self.assertFalse(self.stop(p, True))
                 self.assertEqual(child.parent.read_text(), "replacement")
         status = self.cli("status", installed=True)
-        self.assertEqual(status.count("incomplete"), 2)
+        self.assertEqual(status.count("incomplete"), ALL)
         self.assertNotIn("_reported", status)
 
     def test_malformed_tool_disarms_pass_and_repair(self):
@@ -484,7 +576,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                     source.write_text(case)
                     reason = self.stop(p, session=case)["reason"]
                     self.reviewer(p, self.tag(reason), session=case)
-                    if p == "codex":
+                    if p != "antigravity":
                         bad = dict(tool_name="Bash", tool_input=None)
                     else:
                         bad = dict(toolCall={"name":"run_command","args":{"CommandLine":"check"}}, result=None)
@@ -493,7 +585,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                     self.attest(p, reason, case, session=case)
                     self.hook(p, "PostToolUse", session=case, errors=True, **bad)
                     self.assertFalse(self.stop(p, True, session=case))
-        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 4)
+        self.assertEqual(self.cli("status", installed=True).count("incomplete"), 2 * ALL)
 
     def test_untagged_named_result_is_not_first_round_evidence(self):
         self.setup_hooks()
@@ -621,7 +713,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                 self.start(p, turn="next")
                 (self.cwd / "change").touch()
                 reason = self.stop(p, turn="next")["reason"]
-                if p == "codex":
+                if p != "antigravity":
                     self.hook(p, "SubagentStop", agent_type="hekswerk_reviewer", turn="next",
                               last_assistant_message=self.tag(reason) + " clean\n"
                               + self.tag(reason).replace("assured-review-", "assured-pair-")
@@ -657,7 +749,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                 self.attest(p, second["reason"])
                 self.assertFalse(self.stop(p, True))
                 self.assertFalse(self.stop(p, True))
-        self.assertEqual(self.cli("status").count("_reported"), 2)
+        self.assertEqual(self.cli("status").count("_reported"), ALL)
 
     def test_runtime_must_match_registered_build(self):
         import zipfile
@@ -674,7 +766,7 @@ console.log(process.argv[1], JSON.stringify(rows));
             self.assertFalse(self.stop(p, errors=True))
         self.assertFalse((self.data / "sessions").exists())
         archive.write_bytes(original)
-        self.assertEqual(self.cli("status", installed=True).count("outdated registration"), 2)
+        self.assertEqual(self.cli("status", installed=True).count("outdated registration"), ALL)
 
     def test_isolated_archive_upgrade_rollback(self):
         from assurance.installation import package
@@ -853,7 +945,7 @@ console.log(process.argv[1], JSON.stringify(rows));
                 f = self.cwd / "app"
                 self.start(p)
                 f.write_text("changed")
-                if p == "codex":
+                if p != "antigravity":
                     self.hook(p, "Interrupt")
                 else:
                     self.stop(p, terminationReason="USER_CANCELED")
@@ -862,12 +954,12 @@ console.log(process.argv[1], JSON.stringify(rows));
                 f.write_text("different")
                 reason = self.stop(p, turn="next")["reason"]
                 f.write_text("unexpected reviewer edit")
-                if p == "codex":
+                if p != "antigravity":
                     self.hook(p, "SubagentStop", agent_type="hekswerk_reviewer", turn="next",
                               last_assistant_message=self.tag(reason) + " clean")
                 else:
                     self.reviewer(p)
                 self.assertFalse(self.stop(p, True, turn="next"))
                 self.assertEqual(f.read_text(), "unexpected reviewer edit")
-        self.assertEqual(self.cli("status").count("previous cancelled"), 2)
-        self.assertEqual(self.cli("status").count("ownership_uncertain"), 2)
+        self.assertEqual(self.cli("status").count("previous cancelled"), ALL)
+        self.assertEqual(self.cli("status").count("ownership_uncertain"), ALL)

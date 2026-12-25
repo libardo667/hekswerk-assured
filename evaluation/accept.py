@@ -23,7 +23,7 @@ def review_matches(state, build, snapshot, require_repair):
         following = index + 1 < len(history)
         expected = history[index + 1]["target"] if following else snapshot
         probe = record.get("last_tool", {})
-        signal = "child_result" if state["provider"] == "codex" else "child_message"
+        signal = "child_result" if state["provider"] != "antigravity" else "child_message"
         if (record.get("report") != ["repaired" if following else "clean", "passed"]
                 or not record["reviewers"] or record.get("signal") != signal
                 or (signal == "child_message" and len(set(record.get("senders", []))) != record["reviewers"])
@@ -57,12 +57,12 @@ def assess(case, directory, provider, require_repair):
     if not prefs["enabled"] or prefs["policy"] == "off" or any(
             root.is_relative_to(p) or Path(p).is_relative_to(root) for p in prefs["exclude"]):
         raise ValueError("disabled or excluded")
-    installation.merge(provider, read(folder / "hooks.json"), registered["hooks"], True)
+    installation.merge(provider, read(folder / adapter.HOOKS), registered["hooks"], True)
     for path, key in [(home / "assurance.pyz", build), (folder / adapter.AGENT, registered["agent"]),
                       (Path(manifest["launcher"]), manifest["wrapper"])]:
         if installation.content_id(installation.original(path)) != key:
             raise ValueError(f"installed component changed at {path}")
-    if folder != adapter.home().resolve() or not shutil.which("codex" if provider == "codex" else "agy"):
+    if folder != adapter.home().resolve() or not shutil.which(adapter.EXECUTABLE):
         raise ValueError("provider environment differs")
     matches = []
     for path in (home / "sessions").glob("*.json"):
