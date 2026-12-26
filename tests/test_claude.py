@@ -102,7 +102,10 @@ class MovingShell(unittest.TestCase):
 
     def send(self, name, cwd, turn="turn", **extra):
         raw = envelope(name, **extra) | {"cwd": str(cwd), "prompt_id": turn}
-        return lifecycle.handle(self.data, "claude", claude, raw, None)
+        out = lifecycle.handle(self.data, "claude", claude, raw, None)
+        if name == "UserPromptSubmit":
+            self.send("PreToolUse", cwd, turn, tool_name="Bash", tool_input={"command": "make"})
+        return out
 
     def stop(self, cwd, turn="turn"):
         return self.send("Stop", cwd, turn, stop_hook_active=False)

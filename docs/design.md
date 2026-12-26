@@ -24,8 +24,16 @@ method, chooses risk focuses, defines the verification strategy and renders
 the short parent handoff. `lifecycle.py` owns the round budget, evidence
 and stop decision. `storage.py` supplies private atomic files and locks.
 `installation.py` plans configuration changes, writes recovery journals
-and packages the CLI. `cli.py` handles user operations and the fail-open
-protocol boundary.
+and packages the CLI. `cli.py` handles user operations and the hook protocol.
+Ordinary errors skip review. A recognized [deployment](deployment.md)
+defaults to a pre-tool denial while `deployment.py` checks the current
+turn and snapshot. Only a stable, completed native review produces a
+receipt. The host can still proceed if the hook fails to run.
+
+[Linked releases](rollouts.md) use a separate conversation record.
+`artifact.py` compares the worktrees to the committed blobs and checks
+the export. `release.py` associates it with the native review and arbitrates
+claims. Only an explicit foreground CLI command launches project code.
 
 Native hooks are the practical common denominator. The
 [Agent Plugins specification](https://agent-plugins.org/specification)
@@ -41,10 +49,15 @@ from parent messages, project instructions, tools or malicious content.
 1. On the first user event, derive risk signals from the request and discard
    its text. Snapshot the containing Git worktree or the non-Git working
    directory. Supply the stopping rule once per baseline. A matching
-   parent pause command and response close the review opportunity for
-   that task. Antigravity ignores subsequent model calls within a turn.
-2. On eligible completion, compare the snapshot and HEAD. Identical states
-   stop here. Any visible change is potentially substantive, including
+   parent pause command and response stop this turn. Save outstanding
+   baselines separately for the next turn that works in the same checkout.
+   Antigravity ignores subsequent model calls within a turn.
+2. On eligible completion, check whether the turn did any work. An edit or
+   a shell call not on a short list of read-only commands counts, including
+   one from a subagent. Without work no reviewer is requested. Pending
+   reviews stay listed and other visible changes are noted as having an
+   unknown writer. With work, compare the snapshot and HEAD. Identical
+   states stop here. Any visible change is potentially substantive, including
    docs, tests, settings and stage-only changes. This conservative policy
    can review generated or concurrent changes. It cannot know authorship.
 3. For changed paths sample up to 16 KiB each from the first 32 regular
@@ -147,8 +160,8 @@ displays the gap and doctor retains the correction reason.
 
 ## Reading status and doctor
 
-Status lists the ten most recent conversation/workspace records and the
-last review request per provider. Times are Unix seconds. Compare the
+Status lists all pending reviews, the ten most recent conversation/workspace
+records and the last review request per provider. Times are Unix seconds. Compare the
 installed build with the session build. Historical and unknown builds do
 not establish current behavior. A build transition disarms a pending
 review at the next matching event. Old session evidence stays historical. Doctor checks
@@ -163,7 +176,10 @@ adapter contract before relying on coverage.
 | tracking, review_requested | Baseline or pending request only. An abrupt process exit can leave either behind |
 | baseline_incomplete | A new generation did not finish its baseline. Its predecessor cannot supply a current result |
 | unchanged | No visible difference at normal Stop |
-| user_input_required | The parent signalled a pause for the user. No automatic follow-up |
+| review_pending | This turn did no work in a checkout that still awaits review. The original baseline is kept |
+| changes_noticed | Files changed or became unreadable during a turn without work. Writer unknown. Not pending, blocks nothing |
+| review_deferred | The same failed snapshot remains pending. No new reviewer call or pass |
+| user_input_required | The parent paused for input. Look for a separate pending review covering earlier changes |
 | review_reported | A tagged Codex child result or tagged Antigravity delivery, a linked prediction and comparison, and a parent pass report on the review target |
 | dispatch_reported | Historical 0.1.0 launch-only evidence. Current builds require a tagged delivery and classify a missing delivery as incomplete |
 | incomplete, review_unresolved | Missing or unsuitable evidence, failed reviewer, unavailable review or unresolved finding |
@@ -215,9 +231,20 @@ A host killing the hook can leave no diagnostic.
 For a turn begun at home, scope.py takes a baseline on the first eligible
 PreToolUse event for each named Git checkout. It walks up the path to the
 nearest marker. It stores home-relative paths and original HEADs until
-closure, combines up to 12 checkouts within the file count limit, and freezes
-the set at review. Each checkout has the ordinary byte limit. Comparisons,
-reviewer edits, reports and rechecks use the same set. A changed or missing
+closure and combines up to 12 checkouts within the file count limit.
+Checkouts that were only looked at make room for work. One that cannot be
+read during a lookup is left out and the turn continues. If a checkout
+being worked in cannot be read, the hook reports the error and saves earlier
+work as pending. Later work elsewhere starts a new baseline. Every command in
+the unreadable checkout repeats that scan and its error.
+At the first Stop, the review covers the checkouts where this turn worked,
+by native edits, shell calls or accepted trace receipts. Outside checkouts
+with a pending record keep it. The hook keeps the starting fingerprint of
+other changed checkouts as a notice, for an explicit `[assurance retry]`.
+A notice blocks nothing. Only active pending IDs can retire on a review pass.
+See [home review scope](attribution.md#home-review-scope).
+Each checkout has the ordinary byte limit. Comparisons, reviewer edits,
+reports and rechecks use the same frozen set. A changed or missing
 checkout cannot fall back to a plain directory scan. The working directory
 of an ordinary project turn still defines its scope.
 
@@ -226,14 +253,55 @@ file locks, generations to invalidate superseded turns, checksums and
 atomic replacement. A late Codex interrupt for another known turn is
 ignored. A lock conflict while recording evidence disarms the affected
 round. Concurrent hook contention can sacrifice coverage. A new task
-replaces an abandoned record and remembers its previous status. Pending
+replaces an abandoned record and remembers its previous status. Live turn
 records expire on subsequent events after 24 hours. An absent provider
 turn ID can make an identical repeated prompt indistinguishable from a
 continuation. Unobserved cancellation cannot be inferred. There is no
 background continuation mechanism.
 
-An active baseline contains relative filenames and digests. Normal closure
-discards it. The default path discards prompt, command and output text.
+An active baseline contains relative filenames and digests. Closure
+discards that copy and may keep the final fingerprint until the next prompt. Dispatching a native review or pausing a turn
+saves a separate
+copy of the starting fingerprints, Git heads, directory identities,
+eligible checkout names and risk hints. The dispatching turn keeps its
+normal repair budget. A later turn resuming those edits is read-only.
+Cancellation needs no extra checkout scan. All participating checkouts
+keep their original baseline through reviewer delivery, including those
+that were clean at dispatch or reverted temporarily.
+A new prompt can arrive before the next Stop. A change after the parent
+report also leaves work pending at Stop. The same provider, conversation and checkout can resume
+without inheriting review evidence or deployment authority. Pending
+records outlive the 24-hour turn limit. A completed review on the same
+snapshot, an exact revert or an explicit waiver clears the entry.
+Work that never reached Stop is saved the same way when the next prompt
+arrives, when the turn is cancelled or when a later scan fails. This holds
+when the interruption arrives while another tool's hook is still running.
+A prompt waits up to 15 seconds for that hook before taking its baseline.
+
+An agent can keep working after its turn has closed, through another Stop
+hook or a subagent that is still running. The next edit or command takes a
+new baseline before it runs, so the work is reviewed or stays pending. After
+a pause or a cancellation it only stays pending. A closed turn also keeps
+the fingerprint of the checkouts it worked in until the next prompt. A
+difference by then becomes a notice with an unknown writer. It starts no
+review, also when a background command finished in between. That proves
+neither who wrote the change nor that a paused review may continue. The
+comparison happens once. Output that lands after a later conversation turn
+without work goes unnoticed. An explicit `[assurance retry]` reviews a notice.
+See [pause recovery](../README.md#when-a-decision-is-needed).
+
+On a new prompt in the same workspace, preserve the original baseline of
+an unfinished native review even if the child has yet to reply. A stable,
+delivered native review with a valid prediction and an explicit
+`unresolved failed` report also records the failed fingerprint per checkout.
+Only that fingerprint under the same build and settings can wait quietly.
+Normal Stop still scans for edits and exact reverts. On home turns
+unchanged failed siblings stay pending outside the active review. An explicit
+`[assurance retry]` prompt prefix requests a fresh review. Requests for
+deployment review always check the complete scope. This rule does not
+apply to isolated reviews or split nested checkouts.
+
+The default path discards prompt, command and output text.
 Hashes are not anonymization. No transcript is read by the product. Hosts
 can retain prompts, path hints and tool results under their own policies.
 Malformed session state blocks continuation. The next valid start can

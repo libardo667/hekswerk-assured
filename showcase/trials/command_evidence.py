@@ -6,13 +6,13 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = '5b7557340afd73dc312d842582bb0c0d42db35bc7d506e7c0da7a3389b27dd55'
+expected = 'a382e5b1a2357d00eb857b514ae9d1684819524f78e6f5ad4c7cb05968d1a334'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
-    raise ValueError(f'Use the frozen 0.2.2 build. Expected {expected}, got {actual}')
-print('Verified 0.2.2 SHA-256', actual)
+    raise ValueError(f'Use the frozen 0.3.0.dev12 build. Expected {expected}, got {actual}')
+print('Verified 0.3.0.dev12 SHA-256', actual)
 sys.path.insert(0, str(archive))
-from assurance import lifecycle
+from assurance import continuity, lifecycle
 from assurance.events import Event
 
 
@@ -21,8 +21,10 @@ def trial(root, provider, mode):
         return Event(kind, 'synthetic', str(root), **kwargs)
 
     state = lifecycle.start(None, event('start'), root, provider, 'standard', None)
+    state['worked'] = True  # A tool call this turn, as the pre-tool hook records it.
+    continuity.remember_roots(state, root)
     (root / 'app.txt').write_text('change')
-    if not lifecycle.stop(state, event('stop'), root, None, 'test'):
+    if not lifecycle.stop(state, event('stop'), root, None, 'test', root, None, None):
         raise ValueError('No initial request')
     token = state['token']
     message = f'assured-review-{token} final'
@@ -56,7 +58,7 @@ def trial(root, provider, mode):
             record('command', command='probe ' + tag, output=tag + ' ' + json.dumps(cases),
                    failed=mode == 'failed')
         record('command', command='echo ' + marker, output=marker)
-        if not lifecycle.stop(state, event('stop'), root, None, 'test'):
+        if not lifecycle.stop(state, event('stop'), root, None, 'test', root, None, None):
             return state['status'], attempt
     raise ValueError('Exceeded retry limit')
 

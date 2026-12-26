@@ -1,5 +1,135 @@
 # Changelog
 
+## 0.3.0.dev12 · Unreleased
+
+- Request a review only after work. Conversation and read-only lookups keep
+  pending reviews listed without calling a reviewer. An edit, or a command
+  not known to be read-only, reviews the checkouts involved.
+- Count edits and commands from subagents in all three clients.
+- Keep the original baseline of work interrupted before its first Stop,
+  including when a finished background agent opens a new Claude Code prompt
+  or the interruption arrives during another tool's hook.
+- Track edits and commands that continue after a turn has closed. Note
+  changes that land before the next prompt with an unknown writer.
+- Ignore edits outside the project when deciding whether a turn worked on it.
+- Withdraw an unused launch request on any new user message, also mid-turn.
+- Keep reviewing a home-started turn after a lookup in a checkout that is too
+  large to read, or in more than 12 checkouts.
+- Note changes with an unknown writer instead of holding them as pending
+  reviews. They block nothing. `[assurance retry]` reviews them on request.
+- Stop a denied deployment command from starting a release. The denial names
+  the preflight to run instead.
+- Spend the launch request at the start of every `deployment run`, before
+  any lock, so a busy attempt cannot leave it for later.
+- Replace the live-checkout Git recognizer with a short warning for plain
+  `git` and `git -C PATH` updates. Unclear locations pass. Wrappers, `env -C`,
+  directory stacks, `apply`, `stash` and index updates are no longer
+  recognized. The rollout still refuses any visible change to either checkout.
+- Stop unrelated pending work in the same conversation from blocking a rollout.
+
+## 0.3.0.dev11 · Unreleased
+
+- Hold a linked rollout while another conversation has an open release
+  review for either checkout, including preflights started at home. Keep
+  failed reviews visible across retries so older approvals stay blocked. Refused
+  launches consume the tool request so a later attempt needs a fresh check.
+- Guard more live Git updates, including revert, apply and stash pop. Keep
+  ordinary inspections and candidate-only changes available.
+- Skip full file scans for pending status reports. Expire idle preflights
+  after 24 hours and limit staged payloads to 2 GiB across conversations.
+  Keep active and recovery exports until the rollout is settled.
+
+## 0.3.0.dev10 · Unreleased
+
+- Save native edits before requesting review. A cancelled review or missing
+  child result leaves the original edits pending. A linked rollout waits
+  for another conversation's outstanding review of those edits.
+- Preserve a failed snapshot across unrelated pauses. Keep ordinary Git
+  inspections with options such as `--no-pager` separate from active edits.
+- Recognize live Git updates through literal shell directory changes,
+  including conditional `cd`, Bash directory stacks and `env --chdir`.
+
+## 0.3.0.dev9 · Unreleased
+
+- Keep failed native reviews pending without dispatching a reviewer for
+  every unrelated reply. A changed snapshot or a prompt starting with
+  `[assurance retry]` requests another review. Deployment checks still apply.
+- Preserve outstanding edits when a new prompt in the same workspace
+  interrupts a review before the reviewer replies.
+
+## 0.3.0.dev8 · Unreleased
+
+- Recognize live checkout updates through Git global options and nested
+  shell commands that inherit a changed directory.
+- Keep reviews independent when an observed checkout outside the review
+  moves. Its original identity still governs any pending work.
+- Preserve the original baseline when concurrent edits invalidate a
+  review, including a new prompt before the final Stop.
+
+## 0.3.0.dev7 · Unreleased
+
+- Separate home reviews from unrelated reference checkouts, preserving
+  their original pending work. Use accepted trace receipts to include
+  checkouts written through computed paths in the current review.
+- Keep live Git updates guarded across subshells and pipelines and route
+  exact legacy installers with fixed arguments to their own checkout.
+
+## 0.3.0.dev6 · Unreleased
+
+- Add [release profiles](docs/rollouts.md) for committed fast-forwards
+  between linked worktrees. Preflight stages verified files before any
+  service interruption and requests review across prompt and directory changes.
+- Add a session-bound foreground rollout, exclusive claim, final check,
+  health reporting and recovery. Keep existing single-checkout guards.
+- Check launcher liveness before disruption. Allow recovery of previously
+  running local user services on the verified original revision. Carry
+  paused changes into the linked review and recognize home-relative Git paths.
+
+## 0.3.0.dev5 · Unreleased
+
+- Allow simple `sed -n` print ranges when inspecting guarded scripts.
+  Tell agents when a blocked call requested review. Ambiguous calls stay
+  blocked without scheduling a review of an arbitrary checkout.
+
+## 0.3.0.dev4 · Unreleased
+
+- Add optional deployment review for configured scripts, systemd services
+  and literal commands in Claude Code, Codex CLI and Antigravity CLI.
+- Check the reviewed checkout again before a retry. The agent still
+  needs deployment authorization. See the [limits](docs/deployment.md).
+
+## 0.3.0.dev3 · Unreleased
+
+- Carry the 0.2.3 pause changes into observed checkouts. Each new turn
+  still requires fresh trace handles and receipts.
+
+## 0.3.0.dev2 · Unreleased
+
+- Add optional Linux process tracing to observed checkouts. The agent can
+  launch an authorized script with a turn handle. A matching tool result
+  links observed writes by that process tree to a session in the review.
+- Keep concurrent contributions visible. Ordinary observation still works
+  without tracing. See the [usage and privacy notes](docs/attribution.md).
+
+## 0.3.0.dev1 · Unreleased
+
+- Opt individual Git checkouts into home-turn snapshots with `assurance observe`.
+  Remove them with `assurance unobserve`.
+- Show matching native edit requests from participating turns in the Stop
+  sample. Keep reviews involving observed changes read-only. See the
+  [attribution guide](docs/attribution.md) for disclosure and coverage limits.
+- Add a separate Linux experiment for tracing writes by disposable workers.
+
+## 0.2.3 · Unreleased
+
+- A pause for user input keeps the earlier changes available for review
+  when the conversation resumes, including moves between home and an
+  eligible checkout. A resumed review is read-only.
+- List pending reviews in `assurance status`. An explicit `assurance waive ID`
+  dismisses one without marking it reviewed.
+- Keep an isolated review tied to its original request. A reply such as
+  “yes” cannot stand in for the task.
+
 ## 0.2.2 · 25 December 2026
 
 A passing command in another checkout could clear a failed command with

@@ -3,7 +3,8 @@ import hashlib
 import json
 import os
 import tempfile
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
@@ -68,6 +69,22 @@ def locked(path):
         else:
             import fcntl
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+@contextmanager
+def session_lock(path, *, wait):
+    """Wait only for acquisition. Never retry work done inside the lock."""
+    deadline = time.monotonic() + 15
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(locked(path.with_suffix(".lock")))
+                break
+            except BlockingIOError:
+                if not wait or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
         yield
 
 

@@ -32,7 +32,7 @@ details p{margin:12px 0}
 code{overflow-wrap:anywhere;font-size:.95em}
 @media(max-width:600px){.lab .grid{grid-template-columns:repeat(3,1fr);gap:8px;font-size:.85rem}section{padding:24px 0}}
 </style>
-<header><span>✳ hekswerk-assured</span><span>0.1.5 TRIAL NOTES　/　0.2.2 RUNTIME</span></header>
+<header><span>✳ hekswerk-assured</span><span>0.1.5 TRIAL NOTES　/　0.3.0.dev12 PREVIEW</span></header>
 <main>
 <section>
 <p class="tag">01　/　A missed defect</p>
@@ -69,6 +69,15 @@ code{overflow-wrap:anywhere;font-size:.95em}
 <div><h3>02 · Challenge the claim</h3><p>On a changed turn, a Stop hook asks the parent to delegate. A fresh reviewer derives a control and a case that should expose a plausible mistake.</p></div>
 <div><h3>03 · Check the effect</h3><p>The parent investigates, repairs and measures. The hook matches reported values with the prediction and tracks later edits. Standard allows two review rounds.</p></div>
 </div>
+<details><summary>Preview · observing a checkout</summary>
+<p>Opt in a Git checkout to catch changes from scripts that compute paths. The review shows which agents requested edits and stays read-only. On Linux, optional tracing can also link script writes to a session. See the <a href="docs/attribution.md">attribution guide</a> for limits and privacy.</p>
+</details>
+<details><summary>Can I require review before a deployment?</summary>
+<p>Use <code>assurance guard</code> on the checkout that goes live. If you build in another worktree, set up a <a href="docs/rollouts.md">release profile</a> and run preflight before stopping services. You still decide whether to deploy. Read the <a href="docs/deployment.md">setup and limits</a>.</p>
+</details>
+<details><summary>What happens when the agent needs your answer?</summary>
+<p>Work stops while you decide. Run <code>assurance status</code> to see outstanding reviews. Return to the same conversation and checkout for a read-only review of the earlier changes. See <a href="README.md#when-a-decision-is-needed">pause and recovery</a>.</p>
+</details>
 <details><summary>What changed in 0.2.0</summary>
 <p>Claude Code joins Codex CLI and Antigravity CLI. Start in a project or identify a Git checkout under your home directory before editing. The new PreToolUse hook captures a baseline for each eligible checkout. Computed paths can be missed.</p>
 <p>The profiles below preserve the original 0.1.5 trials. For current setup, see the <a href="README.md">installation guide</a>, <a href="docs/claude.md">Claude Code notes</a> and <a href="docs/isolated-review.md">optional isolated review</a>.</p>

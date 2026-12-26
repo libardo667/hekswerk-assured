@@ -27,8 +27,12 @@ class NativeEvents(unittest.TestCase):
         self.begin = dict(hookEventName="PreInvocation", invocationNum=0, initialNumSteps=1)
 
     def event(self, raw, **changes):
-        return agy.response(lifecycle.handle(self.state, "antigravity", agy,
+        out = agy.response(lifecycle.handle(self.state, "antigravity", agy,
                                             self.common | raw | changes, None))
+        if raw is self.begin:  # Every turn here runs some command.
+            self.event(dict(hookEventName="PreToolUse", toolCall={"name":"run_command", "args":{"CommandLine":"make"}}),
+                       **{k:v for k,v in changes.items() if k in self.common})
+        return out
 
     def test_multiple_calls_and_same_next_prompt(self):
         self.event(self.begin)
@@ -38,6 +42,14 @@ class NativeEvents(unittest.TestCase):
         self.assertEqual(self.event(self.normal)["decision"], "continue")
         self.event(self.begin, invocationNum=0, initialNumSteps=7)
         self.assertEqual(self.event(self.normal, executionNum=1, continuationActive=True), {})
+        self.event(self.begin)
+        # No child delivered the previous review. The next ordinary prompt
+        # must include that original edit even when the user repeats it.
+        fresh = self.event(self.normal)
+        self.assertIn('"main"', fresh["reason"])
+        self.assertIn("Read-only", fresh["reason"])
+        self.assertEqual(self.event(self.normal, executionNum=1, continuationActive=True), {})
+        file.unlink()
         self.event(self.begin)
         self.assertEqual(self.event(self.normal), {})
         self.event(self.begin)
@@ -75,7 +87,7 @@ class NativeEvents(unittest.TestCase):
             return real(*args)
 
         with patch.object(workspace, "snapshot", interrupted):
-            self.event(self.begin)
+            self.event(dict(self.begin))  # The prompt alone, without this harness's command.
         (self.repo / "main").touch()
         self.assertFalse(self.event(self.normal))
         self.assertEqual(lifecycle.load(next((self.state / "sessions").glob("*.json")))["status"],
@@ -86,6 +98,23 @@ class NativeEvents(unittest.TestCase):
         (self.repo / "main").touch()
         self.assertFalse(self.event(self.normal, fullyIdle=False))
         self.assertEqual(self.event(self.normal)["decision"], "continue")
+
+    def test_missing_second_reviewer_cannot_defer_a_failure(self):
+        self.event(self.begin)
+        (self.repo / "main").touch()
+        token = self.event(self.normal)["reason"].split("]")[0].split()[-1]
+        self.event(dict(hookEventName="PostToolUse", toolCall={"name":"invoke_subagent",
+                        "args":{"Subagents":[{"TypeName":agy.ROLE}] * 2}}, result="started"))
+        message = f'assured-review-{token} final\nassured-pair-{token} [["x",1,1],["y",2,1]]'
+        self.event(dict(hookEventName="PostToolUse", conversationId="child",
+                        toolCall={"name":"send_message","args":{"Recipient":"c","Message":message}},
+                        result="sent"))
+        marker = f"assured-{token} unresolved failed"
+        self.event(dict(hookEventName="PostToolUse", toolCall={"name":"run_command",
+                        "args":{"CommandLine":"echo "+marker}}, result=marker))
+        self.assertFalse(self.event(self.normal, executionNum=1, continuationActive=True))
+        self.event(self.begin, lastUserInput="thanks")
+        self.assertIn('"main"',self.event(self.normal).get("reason",""))
 
     def test_only_distinct_final_deliveries_support_review(self):
         for case in ("batch", "progress", "quote", "malformed", "complete"):

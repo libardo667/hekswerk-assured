@@ -129,12 +129,27 @@ precedence, permission limits, context inheritance and host diagnostics.
 
 ## Starting from home
 
+**0.3.0 development preview.** With `assurance observe "$HOME/projects/example"`,
+all clients sharing this installation include that checkout automatically
+on home turns. This catches edits hidden behind scripts. Reviews involving
+observed changes are read-only and show which turns requested edits.
+On Linux, add `--trace` to opt into linking writes from explicitly launched
+scripts and their children to the agent session. This requires `strace`.
+A file can have several writers.
+Read [the evidence and privacy limits](docs/attribution.md) before enrolling
+a checkout. Use `assurance unobserve "$HOME/projects/example"` to remove it.
+
+### Default behavior
+
 Start a conversation in your home directory and identify an existing Git
 checkout before editing. A direct file edit, a literal shell path or a command
 like `git -C "$HOME/projects/my app" status` can identify it. Use the same
 approach for each linked worktree. Assured takes a baseline before the tool
-runs. At the end of the turn it requests one review covering changes across
-those checkouts. A reference checkout with no changes stays out of the request.
+runs. At the end of the turn, the checkouts where the agent worked are
+reviewed together. If another agent changes a checkout that yours only
+inspected, `assurance status` notes the change with an unknown writer. It
+needs no review here and blocks nothing. Earlier pending work in a checkout
+this turn left alone stays pending. See [how reviews are grouped](docs/attribution.md#home-review-scope).
 
 The hook never inventories home. It looks up Git markers from tool paths
 in non-hidden top-level directories under home. Standard exclusions apply.
@@ -147,23 +162,89 @@ the checkout count. `no_checkout` means no eligible checkout was captured.
 ## Ordinary use with the default reviewers
 
 Open a repository as usual. On a user turn the hook fingerprints the
-workspace. Normal completion with a different snapshot triggers a request
-to delegate a cold review. The primary should wait, reproduce findings,
+workspace. Normal completion with a different snapshot after an edit or a
+command triggers a request to delegate a cold review. The primary should wait, reproduce findings,
 correct confirmed defects within scope, run meaningful checks, record its
 outcome and summarize the remaining risk. It must preserve concurrent work
 and defer consequential choices. A bounded follow-up can examine repairs.
-Unchanged turns do not request review. No background work is started on
+Conversation and read-only lookups never request a review, even with pending
+work or another agent editing nearby. Commands count as work unless Assured
+knows they only read, so an unfamiliar one can lead to a review of files that
+changed during the turn. Editing only files outside the project, such as an
+agent's own notes, is not work on it. No background work is started on
 cancellation. A failed hook or an agent ignoring the continuation can
 still allow completion.
 
-At the start of a turn and at review, when progress requires your
-decision, approval or action, the handoff asks
-the primary agent to explain why, end its turn with a direct question and
-wait. Reviewers flag missed dependencies on you and return the question to
-the parent. Routine choices stay with the agent. These are instructions to
-the models. The hook cannot force a pause or grant consent. A matching
-`assured-pause` signal before review or an unresolved review report
-stops automatic follow-up. Neither constitutes permission to proceed.
+### Review before deployment
+
+If you develop in one Git worktree and serve from another, use a
+[release profile](docs/rollouts.md). Run the preflight from the opening
+message before stopping services. Assured reviews the full committed
+change between both revisions and checks the staged files again before
+activation. Open release reviews in other conversations block the rollout
+even when they started at home. Pending preflights expire after 24 hours.
+A prior conditional instruction can still apply to that scope.
+The agent must check your authorization and respect later changes.
+
+In the 0.3 preview, opt in the Git checkout that actually goes live.
+
+```sh
+assurance guard "$HOME/projects/live" --script deploy/install_worker.py --service example-city
+```
+
+The three clients can deny a recognized deployment before it runs. The
+denial tells the agent whether the call requested review at Stop. For this single-checkout guard, ambiguous
+calls stay blocked without starting a review. After review, the agent can
+retry with your permission.
+A changed commit, index or visible working file requires fresh review.
+See [deployment setup and limits](docs/deployment.md) for custom commands,
+worktrees and what shell hooks can miss.
+
+### When a decision is needed
+
+If only deployment needs approval, finish the authorized review first.
+If the work itself needs your decision, the agent should explain why,
+ask and wait. No background review starts while you are deciding.
+A reply gives no automatic permission to deploy. The optional deployment guard
+checks review evidence separately from your approval.
+
+Assured saves outstanding edits before requesting native review and when a
+turn pauses. If you interrupt the work or its review, or the reviewer never
+replies, those edits stay pending. Cancellation itself starts no work.
+Run `assurance status` to see **Pending review** entries,
+including ones older than the ten latest sessions. Return to the same
+conversation and checkout. Conversation leaves the entry alone. The next edit
+or command there leads to a fresh read-only review at Stop. A prompt starting
+with `[assurance retry]` asks for it directly. It covers the net changes since the original baseline, including commits and changes
+by other writers. Check the original request before drawing conclusions.
+
+**After a failed review**, the same files at the same revision stay
+pending without another reviewer call, even after commands that leave them
+unchanged. Editing them, requesting a guarded
+deployment review, or starting a prompt with `[assurance retry]` asks for
+another review. A deferred review cannot authorize deployment.
+Older pending records can trigger one more review.
+
+- A conversation can move between home and an eligible Git checkout
+  under home. Other projects keep their own records. Exclusions, directory
+  identity and the home inventory limits still apply. A home turn can
+  defer overlapping checkouts to preserve separate starting points.
+  Return directly to each original checkout if needed. A new conversation or provider
+  does not inherit outstanding work.
+- A completed review on a stable snapshot or an exact return to the
+  original snapshot clears the entry. Cancellation, missing evidence and
+  the passage of time do not clear it. A new turn uses fresh evidence.
+  Earlier releases cannot recover a discarded baseline retroactively.
+- To explicitly waive an entry yourself, inspect `assurance waive ID --dry-run`
+  and run `assurance waive ID` with that full pending ID. A waiver removes
+  one reminder without recording a pass. Anyone with access to the same
+  account can modify this local state.
+- The private data directory keeps path fingerprints, Git heads, directory
+  identities and eligible checkout names while pending. Ordinary review
+  saves no prompt text. [Isolated review](docs/isolated-review.md) has
+  separate request retention rules.
+
+### How the comparison works
 
 The lead reviewer proposes a plausible faulty alternative and predicts
 two outcomes for both implementations. One case should be easy to pass.
@@ -261,7 +342,7 @@ Developed privately since 19 December 2026. Private history was squashed on
 publication. The trial records predate the public repository.
 See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
-The current source builds **0.2.2**. See the [isolated review guide](docs/isolated-review.md)
+The current source builds **0.3.0.dev12**. See the [isolated review guide](docs/isolated-review.md)
 for its prerequisites, data handling and separate trials. The table below
 describes the default path. The [archived trials](showcase/trials/verification.md)
 used 0.1.5.
@@ -271,14 +352,14 @@ used 0.1.5.
 | Linux x86-64, Python 3.12, Git 2.43 | Tested install, removal, rollback, event replay, snapshots, user launcher and native Codex and Antigravity discovery |
 | [GitHub Actions](https://github.com/libardo667/hekswerk-assured/actions/workflows/verify.yml) | Python 3.13 on Linux, macOS and Windows, plus 3.11 on Linux. Checks the runtime digest, all three provider adapters, installation, rollback, removal and offline tests. See each job for its result and skips |
 | Codex CLI 0.179.0 | Native discovery, packaged replays and a trusted Stop continuation that triggered delegation during [whole-release review](docs/results.md#codex-whole-release-review). New commands require approval |
-| Claude Code 2.1.357 | Linux event captures and packaged hook replays. The original model trials predate this adapter. See [Claude Code](docs/claude.md) |
+| Claude Code 2.1.357 and 2.1.358 | Linux event captures and packaged hook replays. The original model trials predate this adapter. See [Claude Code](docs/claude.md) |
 | Antigravity CLI 1.6.0 and 1.6.1 | Native configuration validation, role-filter probe and live 1.6.1 completion with a reviewer message and post-review check. See [live results](docs/results.md) |
 | macOS, Windows | Hosted OS tests use simulated agent events. Live client discovery, native trust and model behavior remain unverified on these systems. Use default command shells. Custom PowerShell hooks may require different quoting |
 | Other clients, cloud and remote workers | Outside the tested surface. Agent Plugins 1.1 uses different event shapes and capabilities |
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.2.2 SHA-256 is `5b7557340afd73dc312d842582bb0c0d42db35bc7d506e7c0da7a3389b27dd55`.
+0.3.0.dev12 SHA-256 is `a382e5b1a2357d00eb857b514ae9d1684819524f78e6f5ad4c7cb05968d1a334`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

@@ -5,8 +5,8 @@ from pathlib import Path
 import re
 import tomllib
 
-from . import scope
-from .events import Event, Guidance, InvalidEvidence, command_directory
+from . import attribution, scope
+from .events import Event, Guidance, InvalidEvidence, Notice, command_directory, launch_command
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.toml"
@@ -80,7 +80,7 @@ def normalize(raw: dict) -> Event | None:
         if _string(raw, "agent_type") != ROLE and not re.search(
                 r"(?<![\w-])assured-review-[0-9a-f]{16}(?![\w-])", str(raw.get("last_assistant_message"))):
             return None
-    elif raw.get("agent_id") or raw.get("agent_type"):
+    elif (raw.get("agent_id") or raw.get("agent_type")) and name != "PreToolUse":
         return None
     if name not in {"UserPromptSubmit", "Stop", "Interrupt", "PreToolUse", "PostToolUse", "SubagentStop"}:
         return None
@@ -96,7 +96,13 @@ def normalize(raw: dict) -> Event | None:
             base = Path.home().resolve()
             directory = scope.locate(base, args["cwd"], tool_dir)
             hints = (str(directory), *(str(scope.locate(base, directory, hint)) for hint in hints))
-        return Event("scope", **args, targets=hints)
+        cmd = launch_command(raw.get("tool_name"), raw.get("tool_input"))
+        if cmd:
+            tool_dir = command_directory(raw, raw["tool_input"])
+        return Event("scope", **args, targets=hints, command=cmd, tool_cwd=tool_dir if isinstance(tool_dir, str) else "",
+                     inspection=scope.inspection(raw.get("tool_name"), raw.get("tool_input")),
+                     child=bool(raw.get("agent_id") or raw.get("agent_type")),
+                     edits=attribution.intents(raw.get("tool_name"), raw.get("tool_input")))
     if name == "UserPromptSubmit":
         return Event("start", **args, prompt=_string(raw, "prompt"))
     if name == "Stop":
@@ -136,4 +142,6 @@ def response(reason: str | Guidance | None) -> dict:
     if isinstance(reason, Guidance):
         return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
                                        "additionalContext": reason.text}}
+    if isinstance(reason, Notice):
+        return {"systemMessage": reason.text}
     return {"decision": "block", "reason": reason} if reason else {}

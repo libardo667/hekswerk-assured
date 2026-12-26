@@ -26,8 +26,13 @@ class Lifecycle(unittest.TestCase):
                    cwd=str(self.repo), stop_hook_active=False, prompt="handle concurrent restart")
         return lifecycle.handle(self.home, "codex", codex, raw | extra, None)
 
-    def start(self, **kw):
-        return self.send("UserPromptSubmit", **kw)
+    def start(self, work=True, **kw):
+        """A turn that runs some command. Pass work=False for conversation only."""
+        out = self.send("UserPromptSubmit", **kw)
+        if work:
+            kw.pop("prompt", None)
+            self.send("PreToolUse", tool_name="Bash", tool_input={"command": "make"}, **kw)
+        return out
 
     def stop(self, **kw):
         return self.send("Stop", **kw)
@@ -118,7 +123,10 @@ class Lifecycle(unittest.TestCase):
         self.file.write_text("different")
         with patch.object(workspace, "snapshot", side_effect=ValueError), self.assertRaises(ValueError):
             self.start(turn="second")
-        self.assertIsNone(self.stop())
+        self.assertNotIsInstance(self.stop(), str)
+        # The new turn has no baseline. The edit before it still waits for review.
+        self.start(turn="third")
+        self.assertIn('"file"', self.stop(turn="third"))
 
     def test_continuation_different_id_and_child(self):
         token = self.review()
@@ -164,6 +172,103 @@ class Lifecycle(unittest.TestCase):
         self.file.write_text("after report")
         self.assertIsNone(self.stop(stop_hook_active=True))
         self.assertEqual(self.status()["status"], "stale_after_report")
+        self.start(turn="later")
+        self.assertIn('"file"', self.stop(turn="later"))
+
+    def test_transient_revert_at_delivery_does_not_clear_a_later_edit(self):
+        token = self.review()
+        self.file.write_text("before")
+        self.child(token)
+        self.file.write_text("later edit")
+        self.assertIsNone(self.stop(stop_hook_active=True))
+        self.assertEqual(self.status()["status"],"ownership_uncertain")
+        self.start(turn="later")
+        self.assertIn('"file"', self.stop(turn="later") or "")
+
+    def test_drift_preserves_original_before_next_prompt_even_without_stop(self):
+        token = self.review()
+        (self.repo/"other").write_text("concurrent")
+        self.child(token)
+        self.start(turn="later")
+        reason = self.stop(turn="later") or ""
+        self.assertIn('"file"',reason)
+        self.assertIn('"other"',reason)
+
+    def test_prompt_before_first_reviewer_result_preserves_both_edits(self):
+        self.review()
+        (self.repo/"other").write_text("concurrent")
+        self.start(turn="later")
+        reason = self.stop(turn="later") or ""
+        for expected in ('"file"', '"other"', 'Read-only'):
+            self.assertIn(expected, reason)
+
+    def test_unfinished_first_review_keeps_edits_without_reviving_authority(self):
+        for end in ("Interrupt", "Stop"):
+            with self.subTest(end=end):
+                self.start(session=end)
+                self.file.write_text(end)
+                first = self.stop(session=end)
+                self.assertIsNone(self.send(end, session=end, stop_hook_active=True))
+                self.assertIsNone(self.stop(session=end, stop_hook_active=True))
+                self.start(session=end, turn="next")
+                (self.repo/end).touch()
+                fresh = self.stop(session=end, turn="next") or ""
+                self.assertIn('"file"', fresh)
+                self.assertIn('"'+end+'"', fresh)
+                self.assertIn("Read-only", fresh)
+                self.assertNotEqual(first.split("]")[0], fresh.split("]")[0])
+
+    def test_pause_keeps_failure_quiet_until_an_edit(self):
+        token = self.review()
+        self.child(token)
+        marker = f"assured-{token} unresolved failed"
+        self.cmd("echo "+marker, marker)
+        self.stop(stop_hook_active=True)
+        for turn in ("question", "again"):
+            self.start(turn=turn)
+            pause = "assured-pause-"+self.status()["generation"]["id"][:16]
+            self.send("PostToolUse",turn=turn,tool_name="Bash",
+                      tool_input={"command":"echo "+pause},tool_response=pause)
+            self.assertEqual(self.status()["status"],"user_input_required")
+        self.start(turn="answer")
+        self.assertNotIsInstance(self.stop(turn="answer"), str)
+        self.assertEqual(self.status()["status"], "review_deferred")
+        self.file.write_text("changed again")
+        self.start(turn="change")
+        self.assertIn('"file"', self.stop(turn="change") or "")
+
+    def test_unreviewed_edits_in_a_failed_round_are_not_deferred(self):
+        token = self.review()
+        self.child(token)
+        (self.repo/"after").touch()
+        marker = f"assured-{token} unresolved failed"
+        self.cmd("echo "+marker, marker)
+        self.stop(stop_hook_active=True)
+        self.start(turn="new")
+        reason = self.stop(turn="new") or ""
+        for expected in ('"file"', '"after"'):
+            self.assertIn(expected, reason)
+
+    def test_only_a_delivered_failure_can_defer_an_identical_snapshot(self):
+        token = self.review()
+        marker = f"assured-{token} unresolved failed"
+        self.cmd("echo "+marker, marker)
+        self.stop(stop_hook_active=True)
+        self.start(turn="next")
+        self.assertIn('"file"', self.stop(turn="next") or "")
+
+    def test_failed_snapshot_rechecks_on_content_change_at_the_same_path(self):
+        token = self.review()
+        self.child(token)
+        marker = f"assured-{token} unresolved failed"
+        self.cmd("echo "+marker, marker)
+        self.stop(stop_hook_active=True)
+        self.start(turn="quiet")
+        self.assertNotIsInstance(self.stop(turn="quiet"), str)
+        self.assertEqual(self.status()["status"], "review_deferred")
+        self.file.write_text("repair")
+        self.start(turn="changed")
+        self.assertIn('"file"', self.stop(turn="changed") or "")
 
     def test_new_reviewer_invalidates_report(self):
         token = self.review()
@@ -181,6 +286,19 @@ class Lifecycle(unittest.TestCase):
             self.child(token)
         self.assertIsNone(self.stop(stop_hook_active=True))
         self.assertEqual(self.status()["status"], "incomplete")
+        self.start(turn="again")
+        self.assertIn('"file"', self.stop(turn="again") or "")
+
+    def test_racing_snapshot_preserves_pending_work(self):
+        token = self.review()
+        (self.repo/"concurrent").touch()
+        with patch.object(workspace,"snapshot",side_effect=ValueError("file changed while reading")):
+            with self.assertRaisesRegex(ValueError,"file changed"):
+                self.child(token)
+        self.start(turn="again")
+        reason = self.stop(turn="again") or ""
+        for name in ('"file"','"concurrent"',"Read-only"):
+            self.assertIn(name,reason)
 
     def test_wrong_round_same_turn_after_repair(self):
         first = self.review()
@@ -350,6 +468,13 @@ class Lifecycle(unittest.TestCase):
                     reason = self.stop(turn=mode, stop_hook_active=True)
                 self.assertIsNone(reason)
                 self.assertEqual(self.status()["status"], "stale_budget_exhausted")
+                # The exhausted review remains outstanding across policy changes.
+                # Prove a true revert clears it before exercising a new budget.
+                self.file.write_text("before")
+                self.start(turn="revert-"+mode)
+                self.assertIsNone(self.stop(turn="revert-"+mode))
+                self.assertEqual(self.status()["status"], "unchanged")
+                self.assertFalse(list((self.home/"pending").glob("*/*.json")))
 
     def test_two_sessions_cannot_share_reports(self):
         self.start(session="first")
