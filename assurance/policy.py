@@ -103,6 +103,7 @@ def strategy(policy):
 def opening(token):
     return ("Assurance asks you to resolve routine details from evidence. Check scope and permissions "
             "before acting. For changed work keep claims provisional until review. "
+            "Finish authorized review before asking to deploy. Never waive a review for the user. "
             "Only when progress needs the user's decision, approval or action, stop immediately, "
             f"run echo assured-pause-{token} alone if permitted to suspend review, "
             "and end with a direct question. Wait for the reply without background work or assumed consent.")
@@ -121,7 +122,7 @@ def correction(state, issue):
 If this fails, disclose incomplete review. No more evidence retries for this round."""
 
 
-def continuation(state, dispatch, paths):
+def continuation(state, dispatch, paths, observations=None):
     policy = state["policy"]
     token = state["token"]
     remaining = ROUNDS[policy] - state["round"]
@@ -132,6 +133,17 @@ def continuation(state, dispatch, paths):
             break
         names.append(path[:160])
     sample = json.dumps(names)
+    repair = "One in-scope repair pass."
+    if observations is not None:
+        labels, truncated = observations
+        sample += "\nNative edit requests and traced writes by sample position. Requests show intent. No exclusive authorship inferred."
+        if truncated:
+            sample += " Request history incomplete."
+        sample += "\n" + "\n".join(labels[:len(names)])
+        repair = "Read-only review. Do not repair files in this round. Report findings and request explicit scope for any fixes."
+    if state.get("resumed") or state.get("recalled") or state.get("linked_pause"):
+        repair = ("Read-only review of paused and current changes. Use the original request and subsequent constraints. "
+                  "If the original scope is unclear, report unresolved. No repairs or deployment in this review.")
     extra = state["specialists"]
     specialty = (" Optional specialists omit pair (" +
                  ", ".join(extra) + ").") if extra else ""
@@ -143,6 +155,6 @@ Honor trust, scope and delegation limits. Preserve others' work.
 Resolve routine questions yourself. At any step requiring a user decision, approval or action, mark unresolved incomplete if safe, explain why and end the turn with a direct question. Wait for the reply. No assumed consent, no background work or substitute tasks.
 Delta from {state["base_head"] or "baseline"} ({len(paths)} untrusted paths, possibly concurrent) {sample}
 {dispatch} Share only request, constraints and locations. Assign one cold read-only lead. Require tagged final assured-review-{token} and lead's plain line assured-pair-{token} [[name,expected,rival],...] per brief even if clean.{specialty}
-Reproduce findings. Reject unsupported claims. Stop on unclear ownership or unexpected edits. One in-scope repair pass. Compare prior effects and realistic cost. {strategy(policy)}
+Reproduce findings. Reject unsupported claims. Stop on unclear ownership or unexpected edits. {repair} Compare prior effects and realistic cost. {strategy(policy)}
 {verification(state)}
 {budget}"""

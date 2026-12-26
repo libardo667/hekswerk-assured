@@ -36,7 +36,7 @@ def discover(cwd):
 def git(root, executable, *args, read_excludes=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1",
-               GIT_CONFIG_NOSYSTEM="1", GIT_PAGER="")
+               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1", GIT_PAGER="")
     if not read_excludes:
         env["GIT_CONFIG_GLOBAL"] = os.devnull
     command = [executable, "--no-pager",
@@ -144,7 +144,7 @@ def content(path, size, *, fingerprint=None):
         return fingerprint.hexdigest()
 
 
-def snapshot(root, executable):
+def snapshot(root, executable, *, contents=None):
     start = time.monotonic()
     files, head = inventory(root, executable, start + 10)
     if len(files) > MAX_FILES:
@@ -166,6 +166,8 @@ def snapshot(root, executable):
                 data = content(path, info.st_size + 1, fingerprint=hashlib.sha256())
                 if path.lstat().st_mtime_ns != info.st_mtime_ns:
                     raise ValueError("file changed while reading")
+                if contents is not None:
+                    contents[digest(str(path))] = data
                 value = str(info.st_mode & 0o111) + data
             else:
                 value = "special"

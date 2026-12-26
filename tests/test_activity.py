@@ -1,0 +1,622 @@
+"""Reviews follow work. Conversation keeps outstanding work listed without dispatching a reviewer."""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from assurance import antigravity, attribution, claude, codex, continuity, lifecycle, scope
+from assurance.events import Notice
+
+ADAPTERS = {"codex": codex, "claude": claude, "antigravity": antigravity}
+
+
+class Activity(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name).resolve()
+        self.data = self.home / ".private"
+        self.git = shutil.which("git")
+        self.mine, self.peer = self.home / "mine", self.home / "peer"
+        for root in (self.mine, self.peer):
+            subprocess.run([self.git, "init", "-q", str(root)], check=True)
+        env = patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def send(self, p, kind, cwd=None, turn="t", child=False, **extra):
+        """One native payload per client, including the shape of a subagent's tool call."""
+        cwd = str(cwd or self.home)
+        if p == "antigravity":
+            raw = dict(conversationId="child" if child else "s", rootConversationId="s", cwd=cwd,
+                       lastUserInput=turn, invocationNum=0, executionNum=0, fullyIdle=True,
+                       terminationReason="NO_TOOL_CALL",
+                       hookEventName="PreInvocation" if kind == "UserPromptSubmit" else kind)
+            if "prompt" in extra:
+                raw["lastUserInput"] = extra.pop("prompt")
+            if "tool_name" in extra:
+                args = extra.pop("tool_input")
+                name = extra.pop("tool_name")
+                raw["toolCall"] = (dict(name="run_command", args={"CommandLine": args["command"]}) if name == "Bash"
+                                   else dict(name="write_to_file", args={"TargetFile": args["file_path"]}))
+        else:
+            raw = dict(hook_event_name=kind, session_id="s", cwd=cwd, prompt=turn, stop_hook_active=False)
+            # Codex reports the child's own turn. Claude repeats the parent's prompt.
+            raw["turn_id" if p == "codex" else "prompt_id"] = "child-turn" if child and p == "codex" else turn
+            if child:
+                raw.update(agent_id="child", agent_type="general-purpose")
+        return lifecycle.handle(self.data, p, ADAPTERS[p], raw | extra, self.git)
+
+    def start(self, p, **kw):
+        return self.send(p, "UserPromptSubmit", **kw)
+
+    def stop(self, p, **kw):
+        return self.send(p, "Stop", **kw)
+
+    def bash(self, p, command, **kw):
+        return self.send(p, "PreToolUse", tool_name="Bash", tool_input={"command": command}, **kw)
+
+    def write(self, p, path, **kw):
+        self.send(p, "PreToolUse", tool_name="Write", tool_input={"file_path": str(path)}, **kw)
+        path.write_text(path.name + str(kw))
+
+    def pending(self):
+        return {row["name"] for _, row in continuity.entries(self.data)}
+
+    def quiet(self, answer):
+        self.assertNotIsInstance(answer, str, answer)
+
+    def clients(self):
+        for p in ADAPTERS:
+            for root in (self.mine, self.peer):
+                for item in root.iterdir():
+                    if item.name != ".git":
+                        item.unlink()
+            shutil.rmtree(self.data, ignore_errors=True)
+            yield p
+
+    def test_chat_keeps_pending_work_without_a_reviewer(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertIn("mine/edit", self.stop(p))
+            for i in range(3):
+                self.start(p, turn=str(i))
+                (self.peer / str(i)).touch()
+                self.quiet(self.stop(p, turn=str(i)))
+                self.assertEqual(self.pending(), {"mine"})
+            self.start(p, turn="work")
+            self.bash(p, "make -C mine", turn="work")
+            reason = self.stop(p, turn="work")
+            self.assertIn("mine/edit", reason)
+            self.assertNotIn("peer/", reason)
+
+    def test_looking_at_a_checkout_creates_no_debt(self):
+        for p in self.clients():
+            self.start(p)
+            self.bash(p, "cd peer && git status --short 2>/dev/null | head -5; git log -1")
+            (self.peer / "concurrent").touch()
+            answer = self.stop(p)
+            self.quiet(answer)
+            self.assertIn("writer unknown", answer.text)
+            self.assertEqual(self.pending(), set())
+            # Working elsewhere next does not inherit it either.
+            self.start(p, turn="next")
+            self.bash(p, "git -C peer log -1", turn="next")
+            self.write(p, self.mine / "edit", turn="next")
+            (self.peer / "again").touch()
+            reason = self.stop(p, turn="next")
+            self.assertIn("mine/edit", reason)
+            self.assertNotIn("peer/again", reason)
+            self.assertEqual(self.pending(), {"mine"})
+
+    def test_project_chat_ignores_a_concurrent_writer_until_retry(self):
+        for p in self.clients():
+            self.start(p, cwd=self.mine)
+            (self.mine / "unseen").touch()
+            answer = self.stop(p, cwd=self.mine)
+            self.quiet(answer)
+            self.assertIn("writer unknown", answer.text)
+            self.start(p, cwd=self.mine, turn="next")
+            (self.mine / "second").touch()
+            self.assertIsNone(self.stop(p, cwd=self.mine, turn="next"))  # Already told.
+            self.start(p, cwd=self.mine, turn="retry", prompt="[assurance retry] look again")
+            reason = self.stop(p, cwd=self.mine, turn="retry")
+            self.assertIn('"unseen"', reason)
+            self.assertIn('"second"', reason)
+            self.assertIn("Read-only", reason)
+
+    def test_subagent_work_counts(self):
+        for p in self.clients():
+            for cwd in (self.home, self.mine):
+                turn = cwd.name
+                self.start(p, cwd=cwd, turn=turn)
+                self.write(p, self.mine / turn, cwd=cwd, turn=turn, child=True)
+                self.assertIn(turn, self.stop(p, cwd=cwd, turn=turn) or "")
+
+    def test_a_reviewers_commands_never_compete_with_review_evidence(self):
+        """Evidence cannot wait for a lock. Another reviewer's tool call must not hold it."""
+        from assurance.storage import locked
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertTrue(self.stop(p))
+            path = next((self.data / "sessions").glob("*.json"))
+            with locked(path.with_suffix(".lock")), patch("assurance.storage.time.sleep", side_effect=AssertionError):
+                for command in ("git -C mine diff", "make -C mine check"):
+                    self.bash(p, command, child=True)
+            self.assertFalse(path.with_suffix(".lost").exists())
+
+    def test_an_edit_elsewhere_does_not_involve_the_shells_directory(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit", cwd=self.peer) if p == "claude" else (
+                self.bash(p, "git -C peer status"), self.write(p, self.mine / "edit"))
+            (self.peer / "concurrent").touch()
+            reason = self.stop(p)
+            self.assertIn("mine/edit", reason)
+            self.assertNotIn("peer/concurrent", reason)
+
+    def test_owed_work_is_never_called_unknown(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertTrue(self.stop(p))
+            self.start(p, turn="next")
+            self.write(p, self.peer / "edit", turn="next")
+            self.assertIn("peer/edit", self.stop(p, turn="next"))
+            for path in (self.data / "sessions").glob("*.noticed"):
+                self.assertEqual(continuity.noticed(path)["rows"], {})
+            self.assertEqual(self.pending(), {"mine", "peer"})
+
+    def during_snapshot(self, repo, action):
+        """Run something while another tool's hook is reading a checkout under the lock."""
+        from assurance import workspace
+        real, fired = workspace.snapshot, []
+
+        def scan(root, *args, **kw):
+            if root == repo and not fired:
+                fired.append(True)
+                action()
+            return real(root, *args, **kw)
+        return patch.object(workspace, "snapshot", scan)
+
+    def test_work_survives_an_interruption_during_another_tools_hook(self):
+        """The running hook closes the turn itself, so it must also save what the turn owes."""
+        import threading
+        from assurance.storage import atomic, encode, read
+        for p in self.clients():
+            for end in ("cancel", "prompt", "lost"):
+                name = "early " + end
+                self.start(p, turn=end)
+                self.write(p, self.mine / name, turn=end)
+                path = next((self.data / "sessions").glob("*.json"))
+                threads = []
+
+                def interrupt():
+                    if end == "lost":
+                        atomic(path.with_suffix(".lost"), encode(read(path.with_suffix(".current"))))
+                    elif end == "cancel":
+                        with self.assertRaises(BlockingIOError):
+                            if p == "antigravity":
+                                self.stop(p, turn=end, terminationReason="USER_CANCELED")
+                            elif p == "claude":
+                                self.send(p, "PostToolUseFailure", turn=end, is_interrupt=True)
+                            else:
+                                self.send(p, "Interrupt", turn=end)
+                    else:
+                        before = read(path.with_suffix(".current"))
+                        threads.append(threading.Thread(target=self.start, args=(p,), kwargs=dict(turn="new")))
+                        threads[0].start()
+                        while read(path.with_suffix(".current")) == before:
+                            pass
+
+                with self.during_snapshot(self.peer, interrupt):
+                    self.bash(p, "make -C peer", turn=end, child=True)
+                for thread in threads:
+                    thread.join()
+                # The interrupted command may still run, so its own checkout can be owed too.
+                self.assertIn("mine", self.pending(), (p, end))
+                # A prompt that met a busy hook still gets its own baseline.
+                if end != "prompt":
+                    self.start(p, turn="new")
+                self.write(p, self.mine / ("late " + end), turn="new")
+                reason = self.stop(p, turn="new") or ""
+                self.assertIn("mine/" + name, reason)
+                self.assertIn("mine/late " + end, reason)
+                (self.mine / name).unlink()
+                (self.mine / ("late " + end)).unlink()
+                self.stop(p, turn="new", stop_hook_active=True)
+                self.start(p, turn="clean")
+                self.stop(p, turn="clean")
+                self.assertEqual(self.pending(), set())
+
+    def test_a_later_turn_cannot_erase_the_record_of_earlier_work(self):
+        """Project tool calls take no lock, so only their marker says the first turn worked."""
+        from assurance import lifecycle as life
+        for p in self.clients():
+            self.start(p, cwd=self.mine)
+            self.write(p, self.mine / "first", cwd=self.mine)
+            with patch.object(life, "session_lock", side_effect=BlockingIOError), self.assertRaises(BlockingIOError):
+                self.start(p, cwd=self.mine, turn="failed")
+            self.bash(p, "make", cwd=self.mine, turn="failed")
+            self.start(p, cwd=self.mine, turn="next")
+            self.assertEqual(self.pending(), {"mine"})
+
+    def test_an_unreadable_lookup_does_not_end_the_turn(self):
+        from assurance import workspace
+        real = workspace.snapshot
+
+        def limited(root, *args, **kw):
+            if root == self.peer:
+                raise ValueError("snapshot byte limit")
+            return real(root, *args, **kw)
+        for p in self.clients():
+            with patch.object(workspace, "snapshot", limited):
+                self.start(p)
+                self.bash(p, "git -C peer status")
+                self.write(p, self.mine / "edit")
+                self.assertIn("mine/edit", self.stop(p) or "")
+
+    def test_lookups_never_take_the_place_of_work(self):
+        for p in self.clients():
+            self.start(p)
+            for i in range(13):
+                look = self.home / f"look{i}"
+                subprocess.run([self.git, "init", "-q", str(look)], check=True)
+                self.bash(p, f"git -C look{i} status")
+            self.write(p, self.mine / "edit")
+            self.assertIn("mine/edit", self.stop(p) or "")
+
+    def test_work_after_the_turn_closed_is_kept(self):
+        """Another Stop hook, or a slow subagent, can keep working after our last Stop."""
+        for p in self.clients():
+            for cwd in (self.home, self.mine):
+                for child in (False, True):
+                    names = [f"{cwd.name} {child} {i}" for i in range(2)]
+                    self.start(p, cwd=cwd)
+                    self.quiet(self.stop(p, cwd=cwd))
+                    self.write(p, self.mine / names[0], cwd=cwd, child=child)
+                    self.quiet(self.stop(p, cwd=cwd, stop_hook_active=True, executionNum=1))
+                    self.write(p, self.mine / names[1], cwd=cwd, child=child)
+                    self.start(p, cwd=cwd, turn="chat")
+                    answer = self.stop(p, cwd=cwd, turn="chat")
+                    self.assertIn("Review pending", answer.text, (p, names))
+                    self.start(p, cwd=cwd, turn="work")
+                    self.write(p, self.mine / "late", cwd=cwd, turn="work")
+                    reason = self.stop(p, cwd=cwd, turn="work")
+                    for name in (*names, "late"):
+                        self.assertIn(name, reason, (p, cwd))
+                        (self.mine / name).unlink()
+                    self.stop(p, cwd=cwd, turn="work", stop_hook_active=True, executionNum=1)
+                    self.start(p, cwd=cwd, turn="clean")
+                    self.stop(p, cwd=cwd, turn="clean")
+                    self.assertEqual(self.pending(), set())
+
+    def pause(self, p, **kw):
+        """The agent stops because the user has to decide something."""
+        out = "assured-pause-" + json.loads(next((self.data / "sessions").glob("*.current")).read_text())["id"][:16]
+        extra = (dict(toolCall=dict(name="run_command", args={"CommandLine": "echo " + out}), result=out)
+                 if p == "antigravity" else dict(tool_name="Bash", tool_input={"command": "echo " + out},
+                                                 tool_response=out if p == "codex" else dict(stdout=out)))
+        self.send(p, "PostToolUse", **kw, **extra)
+
+    def notices(self):
+        return [name for path in (self.data / "sessions").glob("*.noticed") for name in continuity.noticed(path)["rows"]]
+
+    def test_a_late_subagent_still_belongs_to_the_open_turn(self):
+        for p in self.clients():
+            self.start(p, cwd=self.mine, prompt="migrate the customer database")
+            self.quiet(self.stop(p, cwd=self.mine))
+            path = next((self.data / "sessions").glob("*.json"))
+            risks = lifecycle.load(path)["risks"]
+            self.assertTrue(risks)
+            self.write(p, self.mine / "delegated", cwd=self.mine, child=True)
+            self.assertEqual(lifecycle.load(path)["risks"], risks)
+            self.assertIn("delegated", self.stop(p, cwd=self.mine) or "", p)
+
+    def test_an_edit_that_never_got_the_lock_is_kept(self):
+        for p in self.clients():
+            self.start(p, cwd=self.mine)
+            with patch.object(lifecycle, "session_lock", side_effect=BlockingIOError), self.assertRaises(BlockingIOError):
+                self.write(p, self.mine / "edit", cwd=self.mine)
+            (self.mine / "edit").touch()
+            self.start(p, cwd=self.mine, turn="next")
+            self.assertEqual(self.pending(), {"mine"})
+
+    def test_late_changes_respect_pending_work_and_replaced_checkouts(self):
+        for p in self.clients():
+            self.start(p, turn="edit")
+            self.write(p, self.mine / "edit", turn="edit")
+            self.start(p, turn="run")
+            self.assertEqual(self.pending(), {"mine"})
+            self.bash(p, "make -C peer", turn="run")
+            self.stop(p, turn="run")
+            (self.peer / "late").touch()
+            self.start(p, turn="chat")
+            self.assertEqual((self.pending(), self.notices()), ({"mine"}, ["peer"]))
+        for p in self.clients():
+            self.start(p, turn="run")
+            self.bash(p, "make -C mine", turn="run")
+            self.stop(p, turn="run")
+            parked = self.mine.rename(self.home / "parked")
+            shutil.copytree(parked, self.mine)
+            (self.mine / "other").touch()
+            self.start(p, turn="chat")
+            self.assertEqual(self.notices(), [])
+            shutil.rmtree(self.mine)
+            parked.rename(self.mine)
+
+    def test_notes_do_not_involve_an_observed_checkout(self):
+        for p in self.clients():
+            self.data.mkdir(exist_ok=True)
+            (self.data / "preferences.json").write_text(json.dumps(dict(observe={str(self.mine): attribution.identity(self.mine)})))
+            self.start(p)
+            self.write(p, self.home / "memory.md")
+            (self.mine / "concurrent").touch()
+            self.quiet(self.stop(p))
+            self.assertEqual(self.pending(), set())
+
+    def test_late_work_never_reopens_a_pause_or_a_cancellation(self):
+        for p in self.clients():
+            for end in ("pause", "cancel"):
+                self.start(p, cwd=self.mine, turn=end)
+                if end == "pause":
+                    self.pause(p, cwd=self.mine, turn=end)
+                elif p == "antigravity":
+                    self.stop(p, cwd=self.mine, turn=end, terminationReason="USER_CANCELED")
+                else:
+                    kind = "Interrupt" if p == "codex" else "PostToolUseFailure"
+                    self.send(p, kind, cwd=self.mine, turn=end, is_interrupt=True)
+                self.write(p, self.mine / end, cwd=self.mine, turn=end, child=True)
+                self.quiet(self.stop(p, cwd=self.mine, turn=end))
+                self.start(p, cwd=self.mine, turn="next")
+                self.assertEqual(self.pending(), {"mine"}, (p, end))
+                (self.mine / end).unlink()
+                self.stop(p, cwd=self.mine, turn="next")
+                self.assertEqual(self.pending(), set())
+
+    def test_a_finished_background_command_starts_no_review(self):
+        """Its completion proves neither who wrote a change nor that the user wants to proceed."""
+        done = "<task-notification>finished</task-notification>"
+        tasks = [dict(type="shell", status="running")]
+        for cwd in (self.home, self.mine):
+            for end in ("quiet", "output", "pause", "cancel", "hold off"):
+                next(self.clients())
+                self.start("claude", cwd=cwd, turn="run")
+                self.bash("claude", "make -C " + str(self.mine), cwd=cwd, turn="run")
+                self.quiet(self.stop("claude", cwd=cwd, turn="run", background_tasks=tasks))
+                if end == "output":
+                    (self.mine / "generated").touch()
+                elif end != "quiet":
+                    self.start("claude", cwd=cwd, turn="work")
+                    self.write("claude", self.mine / "edit", cwd=cwd, turn="work")
+                    if end == "pause":
+                        self.pause("claude", cwd=cwd, turn="work")
+                    elif end == "cancel":
+                        self.send("claude", "PostToolUseFailure", cwd=cwd, turn="work", is_interrupt=True)
+                    else:
+                        self.start("claude", cwd=cwd, turn="hold", prompt=end)
+                    self.quiet(self.stop("claude", cwd=cwd, turn="hold" if end == "hold off" else "work",
+                                         background_tasks=tasks))
+                self.start("claude", cwd=cwd, turn="done", prompt=done)
+                answer = self.stop("claude", cwd=cwd, turn="done")
+                self.quiet(answer)
+                self.assertEqual(self.pending(), set() if end in ("quiet", "output") else {"mine"}, end)
+                if end == "output":
+                    self.assertIn("writer unknown", answer.text)
+
+    def test_other_changes_between_turns_are_noticed_not_reviewed(self):
+        for p in self.clients():
+            for cwd in (self.home, self.mine):
+                self.start(p, cwd=cwd, turn="run")
+                self.bash(p, "make -C " + str(self.mine), cwd=cwd, turn="run")
+                self.quiet(self.stop(p, cwd=cwd, turn="run"))
+                self.start(p, cwd=cwd, turn="same")
+                self.assertIsNone(self.stop(p, cwd=cwd, turn="same"))
+                self.start(p, cwd=cwd, turn="again")
+                self.bash(p, "make -C " + str(self.mine), cwd=cwd, turn="again")
+                self.assertIsNone(self.stop(p, cwd=cwd, turn="again"))
+                (self.mine / ("between " + cwd.name)).touch()
+                self.start(p, cwd=cwd, turn="chat")
+                answer = self.stop(p, cwd=cwd, turn="chat")
+                self.quiet(answer)
+                self.assertIn("writer unknown", answer.text)
+                self.assertEqual(self.pending(), set())
+
+    def test_an_edit_outside_the_project_is_not_work_on_it(self):
+        notes = self.home / ".notes"
+        notes.mkdir()
+        for p in self.clients():
+            for i, place in enumerate((notes / "memory.md", self.peer / "elsewhere")):
+                self.start(p, cwd=self.mine, turn=str(i))
+                self.write(p, place, cwd=self.mine, turn=str(i))
+                (self.mine / f"concurrent {i}").touch()
+                self.quiet(self.stop(p, cwd=self.mine, turn=str(i)))
+                self.assertEqual(self.pending(), set())
+            self.start(p, cwd=self.mine, turn="both")
+            self.write(p, notes / "memory.md", cwd=self.mine, turn="both")
+            self.write(p, self.mine / "own", cwd=self.mine, turn="both")
+            self.assertIn("own", self.stop(p, cwd=self.mine, turn="both") or "")
+
+    def test_work_after_a_failed_baseline_is_kept(self):
+        from assurance import workspace
+        real = workspace.snapshot
+
+        def limited(root, *args, **kw):
+            if root == self.peer:
+                raise ValueError("snapshot byte limit")
+            return real(root, *args, **kw)
+        for p in self.clients():
+            with patch.object(workspace, "snapshot", limited):
+                self.start(p)
+                with self.assertRaises(ValueError):
+                    self.bash(p, "make -C peer")
+                self.write(p, self.mine / "edit")
+                self.assertIn("mine/edit", self.stop(p) or "")
+
+    def test_a_child_in_another_project_works_for_its_parent(self):
+        for p in self.clients():
+            self.start(p, cwd=self.mine)
+            self.write(p, self.mine / "delegated", cwd=self.peer, child=True)
+            self.assertIn("delegated", self.stop(p, cwd=self.mine) or "")
+
+    def test_new_pending_work_is_announced_even_under_the_same_name(self):
+        for p in self.clients():
+            for i in range(2):
+                self.start(p, turn=f"work{i}")
+                self.write(p, self.mine / "edit", turn=f"work{i}")
+                self.start(p, turn=f"chat{i}")
+                self.assertIsInstance(self.stop(p, turn=f"chat{i}"), Notice)
+                self.start(p, turn=f"again{i}")
+                self.assertIsNone(self.stop(p, turn=f"again{i}"))
+                # Clear the first one without a notice in between.
+                for path, row in list(continuity.entries(self.data)):
+                    continuity.retire(path, row["id"])
+
+    def test_a_child_in_its_own_directory_works_for_the_home_turn(self):
+        for p in self.clients():
+            self.start(p)
+            self.bash(p, "make", cwd=self.mine, child=True)
+            (self.mine / "delegated").touch()
+            self.assertIn("mine/delegated", self.stop(p) or "")
+
+    def test_a_replacement_directory_is_never_read(self):
+        from assurance import workspace
+        for p in self.clients():
+            self.start(p)
+            self.bash(p, "git -C peer status")
+            parked = self.peer.rename(self.home / "parked")
+            shutil.copytree(parked, self.peer)
+            with patch.object(workspace, "inventory", side_effect=AssertionError("read a replacement")):
+                self.assertIn("unreadable", self.stop(p).text)
+            shutil.rmtree(self.peer)
+            parked.rename(self.peer)
+
+    def test_interruption_owes_only_the_checkouts_worked_in(self):
+        for p in self.clients():
+            self.start(p)
+            self.bash(p, "git -C peer status")
+            self.write(p, self.mine / "edit")
+            (self.peer / "concurrent").touch()
+            self.start(p, turn="next")
+            self.assertEqual(self.pending(), {"mine"})
+
+    def test_interrupted_work_waits_for_the_next_work(self):
+        """An early interrupt used to discard the only record of the edits."""
+        for p in self.clients():
+            for i, end in enumerate(("replaced", "interrupted")):
+                name = f"first{i}"
+                self.start(p, turn=name)
+                self.write(p, self.mine / name, turn=name)
+                if end == "interrupted":
+                    if p == "antigravity":
+                        self.stop(p, turn=name, terminationReason="USER_CANCELED")
+                    elif p == "claude":
+                        self.send(p, "PostToolUseFailure", turn=name, is_interrupt=True)
+                    else:
+                        self.send(p, "Interrupt", turn=name)
+                self.start(p, turn="chat" + name)
+                self.quiet(self.stop(p, turn="chat" + name))
+                self.assertEqual(self.pending(), {"mine"})
+                self.start(p, turn="resume" + name)
+                self.write(p, self.mine / ("second" + name), turn="resume" + name)
+                reason = self.stop(p, turn="resume" + name)
+                self.assertIn("mine/" + name, reason)
+                self.assertIn("mine/second" + name, reason)
+
+    def test_background_completion_continues_the_same_turn(self):
+        """Claude 2.1.358 delivers a finished background agent as a new prompt."""
+        running = [{"id": "a", "type": "subagent", "status": "running"}]
+        note = "<task-notification>\n<task-id>a</task-id>\n<status>completed</status>"
+        self.start("claude")
+        self.write("claude", self.mine / "delegated", child=True)
+        self.assertIsNone(self.stop("claude", background_tasks=running))
+        self.start("claude", turn="note", prompt=note)
+        reason = self.stop("claude", turn="note")
+        self.assertIn("mine/delegated", reason or "")
+        token = reason.split("]")[0].split()[-1]
+        # A reviewer in the background must not cost the round either.
+        self.assertIsNone(self.stop("claude", turn="note", stop_hook_active=True, background_tasks=running))
+        self.send("claude", "SubagentStop", turn="note", agent_id="r", agent_type="hekswerk_reviewer",
+                  last_assistant_message=f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]')
+        self.start("claude", turn="note2", prompt=note)
+        state = lifecycle.load(next((self.data / "sessions").glob("*.json")))
+        self.assertEqual((state["status"], state["token"], state["history"][0]["reviewers"]),
+                         ("review_requested", token, 1))
+
+    def test_a_failed_baseline_keeps_earlier_work(self):
+        from assurance import workspace
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            with patch.object(workspace, "snapshot", side_effect=ValueError("snapshot time limit")):
+                with self.assertRaises(ValueError):
+                    self.bash(p, "make -C peer")
+            self.assertEqual(self.pending(), {"mine"})
+
+    def test_pausing_to_ask_a_question_is_not_debt(self):
+        for p in self.clients():
+            self.start(p, cwd=self.mine)
+            state = lifecycle.load(next((self.data / "sessions").glob("*.json")))
+            (self.mine / "concurrent").touch()
+            pause = "assured-pause-" + state["generation"]["id"][:16]
+            self.bash(p, "echo " + pause, cwd=self.mine)
+            if p == "antigravity":
+                self.send(p, "PostToolUse", cwd=self.mine, tool_name="Bash",
+                          tool_input={"command": "echo " + pause}, result=pause)
+            else:
+                self.send(p, "PostToolUse", cwd=self.mine, tool_name="Bash", tool_input={"command": "echo " + pause},
+                          tool_response={"stdout": pause} if p == "claude" else pause)
+            self.assertEqual(self.pending(), set())
+
+    def test_exact_revert_in_chat_clears_pending_work(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertTrue(self.stop(p))
+            (self.mine / "edit").unlink()
+            self.start(p, turn="chat")
+            self.quiet(self.stop(p, turn="chat"))
+            self.assertEqual(self.pending(), set())
+
+
+class Inspection(unittest.TestCase):
+    """Unknown commands are work. A mistake here must cost a review, never skip one."""
+    LOOKS = ("git status", "cd app && git diff --stat | head -20", "git -C app --no-pager log -3\ngit show HEAD",
+             "ls -la; cat a b 2>/dev/null", "rg -n 'a|b' src || echo none", "sed -n '1,40p' file",
+             "find . -name '*.py' | wc -l", "assurance status 2>&1 | head", "echo assured-pause-0123456789abcdef",
+             "git stash list", "git worktree list", "# what's here?\n# Let's see\nls", "grep 'x$' file",
+             r"printf 'a\n' && echo it\'s")
+    WORK = ("make", "python3 x.py", "echo hi > file", "cat a >> b", "git commit -m x", "git status && rm file",
+            "ls | xargs rm", "find . -delete", "find . -exec rm {} +", "rg --pre ./run x", "sed -i s/a/b/ f",
+            "sed -n '1w out' f", "git diff --output=f", "git -c alias.status='!rm f' status",
+            "cat $(rm f)", "cat `rm f`", "cat <(rm f)", "git stash pop", "git worktree add x", "ls & rm f",
+            "echo x | tee f", "FOO=1 ls", "file -C -m magic", "bash -c ls", "assurance deployment run x", "git log 2> errors", "",
+            "cat f # let's look\npython3 fix.py # it's fine", "ls # it's\nrm f\nls # isn't",
+            r"echo $'\'' ; rm f ; echo $'\''")
+
+    def test_only_known_readers_are_inspections(self):
+        for cmd in self.LOOKS:
+            self.assertTrue(scope.inspection("Bash", {"command": cmd}), cmd)
+        for cmd in self.WORK:
+            self.assertFalse(scope.inspection("Bash", {"command": cmd}), cmd)
+
+    def test_joining_any_work_to_inspections_stays_work(self):
+        for sep in (" && ", " ; ", " | ", " || ", "\n"):
+            for look in self.LOOKS:
+                for work in filter(None, self.WORK):
+                    self.assertFalse(scope.inspection("Bash", {"command": look + sep + work}), look + sep + work)
+                    self.assertFalse(scope.inspection("Bash", {"command": work + sep + look}), work + sep + look)
+
+
+class Grouping(unittest.TestCase):
+    def test_nested_checkouts_stay_together(self):
+        heads = dict.fromkeys(("a", "a/b", "a/b/c", "ab", "d"), "")
+        for names in ({"a"}, {"a/b"}, {"a/b/c"}, {"a", "a/b/c"}):
+            self.assertEqual(scope.closure(heads, names), {"a", "a/b", "a/b/c"})
+        self.assertEqual(scope.closure(heads, {"ab", "elsewhere"}), {"ab"})

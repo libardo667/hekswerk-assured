@@ -76,13 +76,12 @@ class HomeTurns(unittest.TestCase):
         atomic(self.data / "preferences.json", encode({"exclude":[str(self.other / "sub")]}))
         with patch.object(workspace, "snapshot", wraps=workspace.snapshot) as snap:
             self.send("UserPromptSubmit")
-            self.before('cd "$HOME/projects/first repo"', agent_id="child")
             self.before('cd "$HOME/projects/first repo"', turn_id="stale")
             self.before(f'cd "{self.other}" && cd "{self.outside}"')
             self.before('cd ~/.secret; cd ~; cd /; cd ~/projects')
             self.before('cd ~/projects/../../outside')
             self.assertFalse(snap.called)
-            self.before('git -C "$HOME/projects/first repo" status')
+            self.before('git -C "$HOME/projects/first repo" status', agent_id="child")
             self.assertEqual([x.args[0] for x in snap.call_args_list], [self.repo])
             self.before("cd ~/projects/other")
             (self.other/"excluded").touch()
@@ -98,9 +97,71 @@ class HomeTurns(unittest.TestCase):
         (self.other/"y").touch()
         self.assertIsNone(self.send("Stop"))
 
-    def test_indirect_replacement_never_traversed(self):
+    def test_git_inspection_options_do_not_promote_a_peer_to_writer(self):
+        for i, flags in enumerate(("--no-pager -C projects/other",
+                                   "-C projects/other --no-optional-locks",
+                                   "-c color.ui=false -C projects/other --no-pager")):
+            with self.subTest(flags=flags):
+                key = str(i)
+                self.send("UserPromptSubmit", session_id=key)
+                self.before("git "+flags+" status --short", session_id=key)
+                self.before('cd "projects/first repo"; echo change > x', session_id=key)
+                (self.repo/"x").write_text(key)
+                (self.other/"letter").write_text(key)
+                reason = self.send("Stop", session_id=key)
+                self.assertIn("projects/first repo/x",reason)
+                self.assertNotIn("other/letter",reason)
+                self.send("UserPromptSubmit",session_id=key,turn_id="next")
+                self.assertNotIsInstance(self.send("Stop",session_id=key,turn_id="next"),str)
+                self.send("UserPromptSubmit",session_id=key,turn_id="retry",prompt="[assurance retry]")
+                self.assertIn("other/letter",self.send("Stop",session_id=key,turn_id="retry"))
+
+    def test_late_edit_in_an_equally_active_checkout_survives_review_interruption(self):
+        for i, end in enumerate(("replace", "Interrupt", "Stop")):
+            with self.subTest(end=end):
+                self.send("UserPromptSubmit",session_id=end)
+                def both(turn):
+                    for hint in ("projects/first repo","projects/other"):
+                        self.before(f'cd "{hint}" && make',session_id=end,turn_id=turn)
+                both("t")
+                (self.repo/"active").write_text(str(i))
+                reason = self.send("Stop",session_id=end)
+                self.assertIn("first repo/active",reason)
+                self.assertNotIn("other/late",reason)
+                (self.other/"late").write_text(str(i))
+                if end != "replace":
+                    self.assertIsNone(self.send(end,session_id=end,stop_hook_active=True))
+                self.send("UserPromptSubmit",session_id=end,turn_id="next")
+                both("next")
+                fresh = self.send("Stop",session_id=end,turn_id="next")
+                for path in ("first repo/active","other/late"):
+                    self.assertIn(path,fresh)
+
+    def test_reference_scan_race_preserves_earliest_snapshot(self):
+        from assurance import continuity
         self.send("UserPromptSubmit")
-        self.before('cd "projects/first repo"')
+        self.before("git -C projects/other status")
+        self.before('cd "projects/first repo"; echo change > x')
+        (self.repo/"x").touch()
+        (self.other/"letter").touch()
+        original = workspace.snapshot
+        def racing(repo, *args, **kw):
+            if repo == self.other:
+                raise ValueError("file changed while reading")
+            return original(repo, *args, **kw)
+        with patch.object(workspace,"snapshot",side_effect=racing):
+            reason = self.send("Stop")
+            self.assertIn("projects/first repo/x",reason)
+            self.assertNotIn("other/letter",reason)
+            self.assertEqual({row["name"] for _,row in continuity.entries(self.data)},
+                             {"projects/first repo"})
+        self.send("UserPromptSubmit",turn_id="next",prompt="[assurance retry]")
+        self.assertIn("other/letter",self.send("Stop",turn_id="next"))
+
+    def test_indirect_replacement_never_traversed(self):
+        for session in ("looked", "worked"):
+            self.send("UserPromptSubmit", session_id=session)
+            self.before('cd "projects/first repo" && ' + ("ls" if session == "looked" else "make"), session_id=session)
         self.repo.rename(self.repo.with_name("moved"))
         try:
             self.repo.symlink_to(self.outside, target_is_directory=True)
@@ -108,7 +169,8 @@ class HomeTurns(unittest.TestCase):
             self.skipTest("directory symlinks unavailable")
         with patch.object(workspace, "inventory", side_effect=AssertionError):
             with self.assertRaisesRegex(ValueError, "missing workspace"):
-                self.send("Stop")
+                self.send("Stop", session_id="worked")
+            self.assertIn("unreadable", self.send("Stop", session_id="looked").text)
 
     def test_git_worktree_instead_of_reference_checkout(self):
         subprocess.run([self.git, "-C", str(self.other), "-c", "user.name=Test", "-c",

@@ -1,6 +1,6 @@
 # Claude Code adapter
 
-Targeted the locally installed Linux Claude Code 2.1.357. Event shapes below were captured from that version with a logging hook in a disposable repository. They are observations, not a promise about later releases.
+Targeted the locally installed Linux Claude Code 2.1.357 and 2.1.358. Event shapes below were captured from those versions with a logging hook in a disposable repository. They are observations, not a promise about later releases.
 
 ## Activation and diagnosis
 
@@ -19,11 +19,11 @@ ask Claude to start the reviewer explicitly when you want a review.
 
 | Native event | What the adapter does |
 |---|---|
-| `UserPromptSubmit` | Capture the starting snapshot. A message sent while Claude works and a background completion repeat the same `prompt_id`, so neither resets the baseline. |
-| `Stop` | Request continuation with `decision: block`. While a background subagent is running, wait. Its completion resumes the same turn and produces another Stop. Background shell commands do not delay review. |
+| `UserPromptSubmit` | Capture the starting snapshot. A message sent while Claude works repeats the same `prompt_id`. In 2.1.358 a finished background agent arrives as a new prompt starting with `<task-notification>` and a new `prompt_id`. While the turn is open, neither resets the baseline. After it has closed, a finished background command starts no review. Files changed since then get a notice with an unknown writer. Any other new message withdraws an unused launch request. |
+| `Stop` | Request continuation with `decision: block`. Show pending or unattributed changes in one `systemMessage` line without continuing. While a background subagent is running, wait. Its completion produces another Stop. Background shell commands do not delay review. |
 | `StopFailure` | An API error ended the turn. Record cancellation. |
 | `SubagentStop` | Accept the exact pending round tag from the named role or a substitute agent. |
-| `PreToolUse` | Before a Bash or file edit, register eligible Git checkouts on home turns. |
+| `PreToolUse` | Record whether the turn works or only looks. Subagent calls carry the parent `session_id` and count too. Before a Bash or file edit, register eligible Git checkouts on home turns. For configured Bash deployments, return `permissionDecision` set to `deny` when the [deployment guard](deployment.md) blocks the call. |
 | `PostToolUse`, `PostToolUseFailure` | Match `Bash`. Nonzero exits arrive only through the failure event. An interrupted command cancels the review. |
 
 ## Workspace
@@ -39,6 +39,6 @@ the starting directory and a digest of the prompt ID.
 
 ## Limits
 
-- There is no event for pressing Escape outside a running tool. The pending record stays until the next prompt replaces it.
+- There is no event for pressing Escape outside a running tool. The next prompt saves unreviewed work from that turn as pending.
 - The reviewer role omits editing tools but has Bash. Only its instructions stop a shell command from writing. Snapshots can detect some of these edits.
 - Hooks in this file also run in print mode. `--all` includes Claude.
