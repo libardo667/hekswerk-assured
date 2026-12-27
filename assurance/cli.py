@@ -217,7 +217,16 @@ def status(home, doctor):
                 problems.append(key + " unavailable")
         if not shutil.which("assurance"):
             print("Add to PATH", Path(installed["launcher"]).parent)
-    for path, row in continuity.entries(home):
+    for path in sorted((home / "pending").glob("*/*.damaged")):
+        print("Damaged pending review set aside. Delete this file to dismiss it", path)
+    for path in sorted((home / "pending").glob("*/*.json")):
+        try:
+            row = continuity.load(path)
+        except (ValueError, KeyError, TypeError):
+            problems.append(f"damaged pending review {path}")
+            continue
+        if not row:
+            continue
         label = "isolated" if row["isolated"] else "native"
         if row.get("asked"):
             label += " (already requested, continues when the files change or a prompt starts with [assurance retry])"

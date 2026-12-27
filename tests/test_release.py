@@ -448,6 +448,18 @@ class Release(unittest.TestCase):
         self.cli("deployment","run",rid)
         self.assertEqual(self.git("rev-parse","HEAD"), self.tip)
 
+    def test_a_peer_still_working_does_not_block_a_release(self):
+        """Its own turn has not ended. The release review covers every commit it made."""
+        h = self.h
+        self.start(session="peer")
+        (self.dev/"edited").touch()
+        self.tip = self.commit(self.dev)
+        self.assertIn("Pending review", self.cli("status"))
+        h.cwd = self.live
+        self.prepare(self.start())
+        self.assertFalse(self.arm(self.review()))
+        self.online()
+
     def test_peer_review_in_progress_blocks_release(self):
         h = self.h
         self.start(session="peer")

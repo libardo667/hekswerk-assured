@@ -275,9 +275,9 @@ def obligations(data, row):
     roots = {row["inputs"][k] for k in ("live","candidate")}
     git = read(data/"install.json")["git"]
     pending = []
-    for path, item in continuity.entries(data):
+    for _, item in continuity.entries(data):
         repo = next((Path(root) for root in roots if digest(root) == item["workspace"]), None)
-        turn = repo and lifecycle.load(data/"sessions"/(path.parent.name+".json"))
+        turn = repo and "session" in item and lifecycle.load(data/"sessions"/item["session"])
         if turn and turn["status"] == "tracking" and turn["generation"]["id"] == item.get("turn"):
             continue  # That turn is still working. It asks for its own review when it stops.
         # Work that changed nothing holds nobody up.

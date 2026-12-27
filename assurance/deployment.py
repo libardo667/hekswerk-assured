@@ -4,7 +4,7 @@ import re
 import shlex
 import time
 
-from . import artifact, attribution, continuity, release, scope, workspace
+from . import artifact, attribution, release, scope, workspace
 from .events import command_directory
 from .storage import atomic, digest, encode, read, remove
 
@@ -365,8 +365,7 @@ def check(data, prefs, state, event, repo, root, git, ttl):
     elif root != repo:
         return False
     proof = read(receipt(data, state, event, repo), {})
-    pending = continuity.load(continuity.place(data, state, event, repo))
-    if ((not pending or pending.get("turn") == state["generation"]["id"]) and key not in state.get("deployment", {})
+    if (key not in state.get("deployment", {})
             and proof.get("build") == state["build"] and proof.get("preferences") == state["preferences"]
             and 0 <= time.time() - proof.get("reviewed", 0) < ttl):
         current = fresh if fresh is not None else workspace.snapshot(repo, git)

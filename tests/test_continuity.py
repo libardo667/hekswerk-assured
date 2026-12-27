@@ -1,6 +1,5 @@
 """Drive registered hooks, including pauses across home/project boundaries."""
 import json
-from pathlib import Path
 import re
 import subprocess
 import unittest

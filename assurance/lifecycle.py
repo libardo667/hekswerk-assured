@@ -32,7 +32,6 @@ def save(path, state):
 def close(state, status):
     state["status"] = status
     state.pop("baseline", None)
-    state.pop("origin", None)
     state.pop("prompt", None)
 
 
@@ -277,7 +276,7 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         dispatch = release_prompt + dispatch
     if first:
         # Everything under review stays on record until it passes, also when nobody answers.
-        continuity.keep(data, state, event, root, before["parts"], session_path=session_path)
+        continuity.keep(data, state, event, root, before["parts"], session_path)
         rows = continuity.reach(data, state, event, root, prefs)
         state["resumed"] = [rel for rel in before["parts"] if state.get("retry") and not state.get("worked")
                             or rel in rows and rows[rel].get("turn") != state["generation"]["id"]]
@@ -587,7 +586,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         def keep(closing=False):
             """Save where this turn's work began before anything can end the turn."""
             if state and state["status"] == "tracking" and "baseline" in state:
-                return continuity.keep(home, state, event, root, continuity.worked(state, closing=closing), session_path=path)
+                return continuity.keep(home, state, event, root, continuity.worked(state, closing=closing), path)
 
         if keep(closing=event.kind != "scope"):
             save(path, state)

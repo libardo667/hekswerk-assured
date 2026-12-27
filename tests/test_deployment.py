@@ -95,6 +95,21 @@ class Deployment(unittest.TestCase):
                 self.assertFalse(self.marker.exists())
                 self.assertIn("version", h.stop(p, turn="approved")["reason"])
 
+    def test_returning_to_the_reviewed_files_needs_no_second_review(self):
+        h = self.h
+        h.cli(*self.guard, installed=True)
+        h.start("claude")
+        self.attempt("claude")
+        self.finish("claude")
+        for turn in ("cut off", "cut off again"):  # No Stop. The work stays pending.
+            h.start("claude", turn=turn)
+            self.version.write_text("draft")
+        self.denied("claude", turn="cut off again")
+        h.start("claude", turn="back")
+        self.version.write_text("v1")
+        self.attempt("claude", "back")
+        self.assertEqual(self.marker.read_text(), "v1")
+
     def test_a_quoted_native_path_can_request_a_review(self):
         """Every absolute Windows path contains backslashes. Within quotes they are literal."""
         from assurance import deployment

@@ -1,4 +1,6 @@
 """Reviews follow work. Conversation keeps outstanding work listed without dispatching a reviewer."""
+from contextlib import redirect_stdout
+import io
 import json
 import os
 from pathlib import Path
@@ -9,8 +11,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from assurance import antigravity, attribution, claude, codex, continuity, lifecycle, scope
-from assurance.events import Notice
+from assurance import antigravity, attribution, claude, cli, codex, continuity, lifecycle, scope
+from assurance.events import Event, Notice
 
 ADAPTERS = {"codex": codex, "claude": claude, "antigravity": antigravity}
 
@@ -503,6 +505,13 @@ class Activity(unittest.TestCase):
             self.bash(p, "make -C mine", turn="next")
             self.assertIn("mine/edit", self.stop(p, turn="next"))
 
+    def wipe(self, path):
+        """Git marks its objects read-only, and Windows deletes no read-only file."""
+        for item in path.rglob("*"):
+            if not item.is_symlink():
+                item.chmod(0o700)
+        shutil.rmtree(path, ignore_errors=not path.exists())
+
     def run_git(self, repo, *args):
         subprocess.run([self.git, "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.org", *args],
                        check=True, capture_output=True)
@@ -523,7 +532,7 @@ class Activity(unittest.TestCase):
             for outcome in ("passed", "incomplete"):
                 for p in self.clients():
                     with self.subTest(client=p, outcome=outcome, cwd=cwd.name):
-                        shutil.rmtree(self.mine / ".git")
+                        self.wipe(self.mine / ".git")
                         self.run_git(self.home, "init", "-q", str(self.mine))
                         self.start(p, cwd=cwd)
                         self.write(p, self.mine / "edit", cwd=cwd)
@@ -548,7 +557,7 @@ class Activity(unittest.TestCase):
                     with self.subTest(client=p, place=place, when=when):
                         shutil.rmtree(self.data, ignore_errors=True)
                         for root in (self.mine, self.home / "sibling"):
-                            shutil.rmtree(root, ignore_errors=True)
+                            self.wipe(root)
                         self.run_git(self.home, "init", "-q", str(self.mine))
                         self.run_git(self.mine, "commit", "--allow-empty", "-qm", "root")
                         other = self.home / place
@@ -607,6 +616,45 @@ class Activity(unittest.TestCase):
                     self.start(p, turn="later")
                     self.write(p, self.peer / "later", turn="later")
                     self.assertIn("peer/edit", self.stop(p, turn="later") or "")
+
+    def test_a_damaged_record_never_silences_a_project(self):
+        for p in self.clients():
+            self.start(p)
+            for root in (self.mine, self.peer):
+                self.write(p, root / "edit")
+            self.start(p, turn="next")
+            [damaged] = [path for path, row in continuity.entries(self.data) if row["name"] == "peer"]
+            damaged.write_text("{")
+            shown = io.StringIO()
+            with redirect_stdout(shown), self.assertRaisesRegex(ValueError, "damaged pending review"):
+                cli.status(self.data, False)
+            self.assertIn('"mine"', shown.getvalue())
+            for root in (self.mine, self.peer):
+                self.write(p, root / "more", turn="next")
+            reason = self.stop(p, turn="next") or ""
+            self.assertIn("mine/edit", reason)
+            self.assertIn("mine/more", reason)
+            self.assertIn("peer/more", reason)  # Its earlier start is lost. Work since then is not.
+            self.assertEqual(self.pending(), {"mine", "peer"})
+
+    def test_a_deployment_never_goes_ahead_on_the_readable_part(self):
+        parts = {rel: scope.look(self.home, rel, self.git) for rel in ("mine", "peer")}
+        state = dict(provider="codex", workspace="home", activity=["mine"], worked=True, baseline=scope.bundle(parts))
+        (self.mine / "edit").touch()
+        (self.peer / ".git" / "config").write_text("[broken")
+        look = lambda **kw: continuity.gather(self.data, state, Event("stop", "s", str(self.home)), self.home,
+                                              self.git, {"exclude": []}, **kw)[1]["parts"].keys()
+        self.assertEqual(look(), {"mine"})
+        with self.assertRaisesRegex(ValueError, "Git inventory failed"):
+            look(forced=["peer"])
+
+    def test_a_failed_review_keeps_only_what_changed(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.bash(p, "make -C peer")
+            self.answer(p, self.stop(p), "failed")
+            self.assertEqual(self.pending(), {"mine"})
 
     def test_a_dismissed_review_stays_dismissed(self):
         for p in self.clients():
@@ -713,7 +761,9 @@ class Activity(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.bash(p, "make -C peer")
                 self.write(p, self.mine / "edit")
-                self.assertIn("mine/edit", self.stop(p) or "")
+                reason = self.stop(p) or ""
+                self.assertIn("mine/edit", reason)
+                self.assertIn("could not be read before work there", reason)
 
     def test_a_child_in_another_project_works_for_its_parent(self):
         for p in self.clients():

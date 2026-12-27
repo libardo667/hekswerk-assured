@@ -11,7 +11,7 @@ import time
 
 from . import scope, workspace
 from .events import Notice
-from .storage import atomic, digest, encode, locked, read, remove
+from .storage import atomic, digest, encode, locked, patiently, read, remove
 
 
 def adopt(state):
@@ -78,7 +78,7 @@ def worked(state, *, closing=False):
     return [rel for rel in names if rel in state["baseline"]["parts"]]
 
 
-def keep(home, state, event, root, names, *, session_path=None):
+def keep(home, state, event, root, names, session_path):
     """Save where work in these projects began. Later work never moves an earlier start.
 
     Once per turn, so a review the user dismissed meanwhile does not come back.
@@ -92,13 +92,18 @@ def keep(home, state, event, root, names, *, session_path=None):
         for rel in fresh:
             repo = root / rel
             path = place(home, state, event, repo)
-            row = load(path)
+            try:
+                row = load(path)
+            except (ValueError, KeyError, TypeError):
+                # That start is lost. Save this turn's, so later work is not lost with it.
+                patiently(path.replace, path.with_suffix(".damaged"))
+                row = None
             if not row:
                 name = rel or (repo.relative_to(base).as_posix()
                                if workspace.has_git(repo) and scope.inside(base, repo) else "")
                 row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=path.stem, name=name,
                            baseline=state["baseline"]["parts"][rel], risks=state["risks"],
-                           turn=state["generation"]["id"], isolated=bool(state.get("isolated")),
+                           turn=state["generation"]["id"], session=session_path.name, isolated=bool(state.get("isolated")),
                            created=int(time.time()))
                 if row["isolated"]:
                     row.update(request=state["contract"], preferences=state["preferences"],
@@ -128,7 +133,7 @@ def rows_in(folder):
             if row := load(path):
                 yield path, row
         except (ValueError, KeyError, TypeError):
-            continue  # Shown as damaged by assurance status. The others still count.
+            continue  # Named by assurance status. The others still count.
 
 
 def reach(home, state, event, root, prefs):
@@ -296,7 +301,8 @@ def announce(home, state, event, releases=()):
 def waive(home, token, dry):
     if not re.fullmatch("[0-9a-f]{32}", token):
         raise ValueError("expected a full pending review ID")
-    for path, row in entries(home):
+    rows = [item for folder in sorted((home / "pending").glob("*")) for item in rows_in(folder)]
+    for path, row in rows:
         if row["id"] == token and (dry or retire(path, token)):
             print("Would waive" if dry else "Waived without review", row["provider"], token)
             return

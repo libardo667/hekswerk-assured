@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = '6c1284ece9ddcead8e0938ef38bb448e9bc9331b4573b8f4dee100f8cc8e93e1'
+expected = '319e55fefa63a3d8e76d75b10e9a9fa507499bbad96667e8a0dc2ff1965e5e4d'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
     raise ValueError(f'Use the frozen 0.3.0 build. Expected {expected}, got {actual}')
@@ -23,7 +23,7 @@ def trial(root, data, provider, mode):
     state = lifecycle.start(None, event('start'), root, provider, 'standard', None)
     state.update(worked=True, generation={'id': 'synthetic'})  # What the hooks record before a tool call.
     (root / 'app.txt').write_text('change')
-    if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, None):
+    if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, data / 'synthetic.json'):
         raise ValueError('No initial request')
     token = state['token']
     message = f'assured-review-{token} final'
@@ -57,7 +57,7 @@ def trial(root, data, provider, mode):
             record('command', command='probe ' + tag, output=tag + ' ' + json.dumps(cases),
                    failed=mode == 'failed')
         record('command', command='echo ' + marker, output=marker)
-        if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, None):
+        if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, data / 'synthetic.json'):
             return state['status'], attempt
     raise ValueError('Exceeded retry limit')
 
