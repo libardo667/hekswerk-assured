@@ -96,6 +96,7 @@ def keep(home, state, event, root, names, session_path):
         return False
     base = Path.home().resolve()
     with session_lock(directory(home, state, event) / "pending", wait=True):
+        earlier = [row for _, row in rows_in(directory(home, state, event)) if row["name"]]
         for rel in fresh:
             repo = root / rel
             path = place(home, state, event, repo)
@@ -111,7 +112,7 @@ def keep(home, state, event, root, names, session_path):
                 row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=path.stem, name=name,
                            baseline=state["baseline"]["parts"][rel], risks=state["risks"],
                            turn=state["generation"]["id"], session=session_path.name, isolated=bool(state.get("isolated")),
-                           beside=bool(state.get("round")),
+                           within=[r["id"] for r in earlier if name.startswith(r["name"] + "/")],
                            created=int(time.time()))
                 if row["isolated"]:
                     row.update(request=state["contract"], preferences=state["preferences"],
@@ -143,18 +144,19 @@ def beside(home, state, event, base, git, prefs, session_path):
 
 
 def nested(home, state, event, root, prefs, now):
-    """Records saved during this review for checkouts it reads as part of another one.
+    """Records of checkouts that this review reads completely as part of another one.
 
-    Their work began after that one's, so the review covers all of it. One that
-    the project around it ignores is not in the snapshot and stays separate.
+    That one's record must have existed when theirs was saved. Otherwise it may
+    start from files that already hold their work, and the review never shows it.
+    One that the project around it ignores is not in the snapshot.
     """
+    rows = reach(home, state, event, root, prefs)
+
     def read(rel):
-        return any(rel.startswith(outer + "/") and any(
+        return any(outer in rows and rows[outer]["id"] in rows[rel].get("within", ()) and any(
             (name + "/").startswith(rel[len(outer) + 1:] + "/") for name in part["files"])
             for outer, part in now["parts"].items())
-    return {rel: row["id"] for rel, row in reach(home, state, event, root, prefs).items()
-            if row.get("beside") and row["turn"] == state["generation"]["id"]
-            and rel not in now["parts"] and read(rel)}
+    return {rel: row["id"] for rel, row in rows.items() if rel not in now["parts"] and read(rel)}
 
 
 def note(home, state, event, root, key, values):

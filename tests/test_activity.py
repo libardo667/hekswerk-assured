@@ -832,6 +832,100 @@ class Activity(unittest.TestCase):
                 (self.peer / "edit").unlink(missing_ok=True)
                 self.wipe(sub)
 
+    def test_a_late_edit_around_nested_work_does_not_clear_it(self):
+        """Both reviews belong to one turn. The nested work still began before the second."""
+        for p in self.clients():
+            sub = self.mine / "sub"
+            self.run_git(self.home, "init", "-q", str(sub))
+            (sub / "tracked").touch()
+            self.start(p)
+            self.write(p, self.peer / "edit")
+            reason = self.stop(p)
+            self.write(p, sub / "first")
+            self.answer(p, reason, "passed")
+            self.write(p, self.mine / "edit", child=True)
+            reason = self.stop(p)
+            self.assertNotIn("mine/sub/first", reason)
+            self.answer(p, reason, "passed")
+            self.assertEqual(self.pending(), {"mine/sub"})
+            self.wipe(sub)
+
+    def test_a_later_turn_can_finish_nested_work_with_the_project_around_it(self):
+        for p in self.clients():
+            sub = self.mine / "sub"
+            self.run_git(self.home, "init", "-q", str(sub))
+            (sub / "tracked").touch()
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            reason = self.stop(p)
+            self.write(p, sub / "repair")
+            self.answer(p, reason, "failed")
+            self.start(p, turn="next")
+            self.write(p, self.mine / "more", turn="next")
+            again = self.stop(p, turn="next")
+            self.assertIn("mine/sub/repair", again)
+            self.assertNotIn("Outside this review", again)
+            self.answer(p, again, "passed", turn="next")
+            self.assertEqual(self.pending(), set())
+            self.wipe(sub)
+
+    def test_every_change_is_reviewed_or_still_pending(self):
+        """Every order of work around two reviews. A change may leave the record only after a pass that listed it."""
+        sub = self.mine / "sub"
+        roots = dict(mine=self.mine, peer=self.peer, sub=sub)
+        orders = itertools.product(roots, roots, roots, ((), ("turn",)))
+        clients = itertools.cycle(ADAPTERS)
+        for number, (first, during, later, between) in enumerate(orders):
+            p = next(clients)
+            answer = "failed" if number // 2 % 2 else "passed"
+            steps = (first, "stop", during, answer, *between, later, "stop", "passed")
+            with self.subTest(client=p, steps=steps):
+                shutil.rmtree(self.data, ignore_errors=True)
+                self.run_git(self.home, "init", "-q", str(sub))
+                (sub / "tracked").touch()
+                self.lose_nothing(p, steps, roots)
+            self.wipe(sub)
+            for item in (*self.mine.glob("*.txt"), *self.peer.glob("*.txt")):
+                item.unlink()
+
+    def lose_nothing(self, p, steps, roots):
+        owed, request, turn = set(), None, 0
+        self.start(p, turn="0")
+
+        def listed(text):
+            return {name for name in owed if f'"{name}"' in text}
+        for number, step in enumerate(steps):
+            kw = dict(turn=str(turn))
+            if step in roots:
+                path = roots[step] / f"{number}.txt"
+                self.write(p, path, **kw)
+                owed.add(path.relative_to(self.home).as_posix())
+            elif step == "turn":
+                turn, request = turn + 1, None
+                self.start(p, turn=str(turn))
+            elif step == "stop" and not request:
+                answer = self.stop(p, **kw)
+                request = answer if isinstance(answer, str) else None
+            elif step in ("passed", "failed") and request:
+                [path] = (self.data / "sessions").glob("*.json")
+                while request:
+                    self.report(p, request, **kw)
+                    state = lifecycle.load(path)
+                    now = scope.capture(self.home, self.git, state["baseline"]["parts"])["content"]
+                    changed = now != state["history"][-1]["target"]
+                    self.attest(p, request, "unresolved failed" if step == "failed" else
+                                "repaired passed" if changed else "checked passed", **kw)
+                    answer = self.stop(p, stop_hook_active=True, executionNum=1, **kw)
+                    if isinstance(answer, str):
+                        request = answer
+                        continue
+                    if lifecycle.load(path)["status"] == "review_reported":
+                        owed -= listed(request)
+                    request = None
+        self.start(p, turn="last", prompt="[assurance retry] finish")
+        answer = self.stop(p, turn="last")
+        self.assertEqual(owed - listed(answer if isinstance(answer, str) else ""), set())
+
     def test_work_in_a_nested_project_reads_the_one_around_it_once(self):
         """Every command there used to read the whole project around it again."""
         for p in self.clients():
