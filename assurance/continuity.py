@@ -88,6 +88,8 @@ def outstanding(state):
     if status in ("user_input_required", "review_unresolved", "blind_needs_decision",
                   "ownership_uncertain", "stale_after_report"):
         return True
+    if status == "incomplete":  # Remember that this review was asked for.
+        return bool(state.get("asked"))
     if not state["history"]:
         return False
     last = state["history"][-1]

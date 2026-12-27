@@ -460,22 +460,26 @@ class Activity(unittest.TestCase):
                 'this session delegated to. The report follows:\n  assured-review-{0} final\n</agent-message>')
 
     def answer(self, p, reason, outcome, **kw):
-        """Deliver a reviewer and report. The words an agent uses to close a round, for good or ill."""
+        """End a round without a pass. Silence and an unsupported pass are answers too."""
         token = reason.split("]")[0].split()[-1]
         final = f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]'
-        if p == "claude":
+        if outcome == "silence":
+            return self.quiet(self.stop(p, stop_hook_active=True, **kw))
+        if p != "antigravity":
             self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
-        elif p == "codex":
-            self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
-        line = f"assured-{token} unresolved {outcome}"
+        line = f"assured-{token} " + ("checked passed" if outcome == "unsupported" else "unresolved " + outcome)
         extra = (dict(result=line) if p == "antigravity" else
                  dict(tool_response={"stdout": line} if p == "claude" else line))
         self.send(p, "PostToolUse", tool_name="Bash", tool_input={"command": "echo " + line}, **extra, **kw)
-        self.quiet(self.stop(p, stop_hook_active=True, **kw))
+        again = self.stop(p, stop_hook_active=True, **kw)
+        if outcome == "unsupported" and p != "antigravity":
+            self.assertIn("Pass rejected", again)  # The one chance to add evidence.
+            again = self.stop(p, stop_hook_active=True, **kw)
+        self.quiet(again)
 
     def test_the_same_files_are_asked_about_once(self):
         """A failed or postponed review used to be requested again after every later command."""
-        for outcome in ("failed", "incomplete"):
+        for outcome in ("failed", "incomplete", "silence", "unsupported"):
             for cwd in (self.home, self.mine):
                 for p in self.clients():
                     with self.subTest(client=p, outcome=outcome, cwd=cwd.name):

@@ -381,7 +381,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.3.0 SHA-256 is `fd47e682755fd6741125d73bf7067305eacebb6810169c3548bfd287e8f536be`.
+0.3.0 SHA-256 is `95a1f5b63e71c2f35e451bda436c6a685f948efc38dc623d98f05f21820bb84c`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture
