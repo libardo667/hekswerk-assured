@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0.dev13 · Unreleased
+
+- Recognize a taken lock on Windows. Hooks now wait for each other there, and
+  `assurance deployment status` works during a rollout.
+- Accept a quoted path with backslashes in `cd PATH && COMMAND`, so a
+  configured deployment from another folder can request its review on Windows.
+- Run the hosted tests in three parts on each system.
+
 ## 0.3.0.dev12 · Unreleased
 
 - Request a review only after work. Conversation and read-only lookups keep

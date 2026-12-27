@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -388,7 +389,7 @@ class Activity(unittest.TestCase):
             for end in ("quiet", "output", "pause", "cancel", "hold off"):
                 next(self.clients())
                 self.start("claude", cwd=cwd, turn="run")
-                self.bash("claude", "make -C " + str(self.mine), cwd=cwd, turn="run")
+                self.bash("claude", "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="run")
                 self.quiet(self.stop("claude", cwd=cwd, turn="run", background_tasks=tasks))
                 if end == "output":
                     (self.mine / "generated").touch()
@@ -414,12 +415,12 @@ class Activity(unittest.TestCase):
         for p in self.clients():
             for cwd in (self.home, self.mine):
                 self.start(p, cwd=cwd, turn="run")
-                self.bash(p, "make -C " + str(self.mine), cwd=cwd, turn="run")
+                self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="run")
                 self.quiet(self.stop(p, cwd=cwd, turn="run"))
                 self.start(p, cwd=cwd, turn="same")
                 self.assertIsNone(self.stop(p, cwd=cwd, turn="same"))
                 self.start(p, cwd=cwd, turn="again")
-                self.bash(p, "make -C " + str(self.mine), cwd=cwd, turn="again")
+                self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="again")
                 self.assertIsNone(self.stop(p, cwd=cwd, turn="again"))
                 (self.mine / ("between " + cwd.name)).touch()
                 self.start(p, cwd=cwd, turn="chat")

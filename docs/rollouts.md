@@ -170,6 +170,9 @@ configuration file in the live checkout. Untracked inputs are refused except a l
 `node_modules` symlink. Ignored files and that link never enter the export.
 No symlinks, submodules, checkout filters or generated local additions are
 supported as release inputs. Commit the actual files to be shipped.
+Line ending conversion counts as a filter. Git for Windows often enables it
+through `core.autocrlf`. Preflight then reports that working files differ from
+the committed release, although `git status` is clean.
 
 The local record includes paths, revision IDs, fingerprints, review identity,
 timing and outcomes. Only committed files belong in the private export.

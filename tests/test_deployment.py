@@ -1,5 +1,7 @@
 """Drive installed pre-tool commands. Only an unblocked test script can write the sentinel."""
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -92,6 +94,27 @@ class Deployment(unittest.TestCase):
                 self.attempt(p, "approved")
                 self.assertFalse(self.marker.exists())
                 self.assertIn("version", h.stop(p, turn="approved")["reason"])
+
+    def test_a_quoted_native_path_can_request_a_review(self):
+        """Every absolute Windows path contains backslashes. Within quotes they are literal."""
+        from assurance import deployment
+        root = Path(os.path.realpath(self.h.temp / "back\\slash"))
+        root.mkdir(parents=True)
+        rule = dict(scripts=[self.script], services=[], commands=[], identity=[])
+        def found(command):
+            raw = dict(hook_event_name="PreToolUse", tool_name="Bash", cwd=str(self.h.temp),
+                       tool_input=dict(command=command))
+            return deployment.identify(raw, dict(enabled=True, policy="standard", guards={str(root): rule}))
+        for quote in "'\"":
+            place = quote + str(root) + quote
+            self.assertEqual(found(f"cd {place} && {self.command}"), root)
+            # Anything a shell could expand or continue still leaves the call unclear.
+            for command in (f"cd {place} && {self.command} $X", f"cd {place} && {self.command} \\x",
+                            f"cd {place}/* && {self.command}", f"cd {place} && {self.command} && make",
+                            f"cd {place}\n{self.command}", f"cd {place} && cd .. && {self.command}"):
+                self.assertIs(found(command), deployment.AMBIGUOUS, command)
+        self.assertIs(found(f'cd "$HOME" && {self.command}'), deployment.AMBIGUOUS)
+        self.assertIs(found(f'cd "`pwd`" && {self.command}'), deployment.AMBIGUOUS)
 
     def test_unrelated_pending_work_never_blocks_a_reviewed_deployment(self):
         h = self.h

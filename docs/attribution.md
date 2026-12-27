@@ -1,6 +1,6 @@
 # Which agent changed this file?
 
-In 0.3.0.dev12 you can opt individual Git checkouts into observation. The default remains the existing path-based behavior. This is a local development preview.
+In 0.3.0.dev13 you can opt individual Git checkouts into observation. The default remains the existing path-based behavior. This is a local development preview.
 
 Suppose Codex runs `git status`, Claude requests a write to `app.py`, and an editor changes the file again. The review can say that Claude requested a write and that its requested contents differ from the final bytes. It has no evidence that Codex requested an edit. It cannot tell whether Claude's write succeeded or identify the editor.
 

@@ -146,7 +146,7 @@ def journal_lock(data):
             try:
                 stack.enter_context(locked(data / "edit-requests.lock"))
                 break
-            except (BlockingIOError, PermissionError):
+            except BlockingIOError:
                 if time.monotonic() >= deadline:
                     raise
                 time.sleep(0.01)

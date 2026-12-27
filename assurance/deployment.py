@@ -310,7 +310,9 @@ def identify(raw, prefs):
                        if any(matches(cmd, rule, inspected) for cmd in commands)]
     if not matches_by_root:
         return target
-    simple = simple and not any(c in command.strip() for c in "$`*?[]{}!~\\\n")
+    # A quoted cd operand is literal, including the backslashes of a Windows path.
+    rest = re.sub(r"""\Acd (?:'[^'\n]*'|"[^"$`!\n]*") && """, "", command.strip())
+    simple = simple and not any(c in rest for c in "$`*?[]{}!~\\\n")
     if len(words) >= 4 and words[0] == "cd" and words[2] == "&&" and not words[1].startswith("-"):
         cwd = (cwd / words[1]).resolve()
         words = words[3:]

@@ -1,6 +1,7 @@
 """The live-checkout Git warning. A false denial is a bug. A missed spelling is not."""
 import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -40,17 +41,18 @@ class GitWarning(unittest.TestCase):
         return target is not None
 
     def test_plain_updates_of_the_live_checkout(self):
-        live = self.home / "live"
+        plain = self.home / "live"
+        live = shlex.quote(str(plain))
         for op in self.CHANGES:
             for form, cwd in ((f"git {op}", "live"), (f"git {op}", "live/deploy"), (f"git -C {live} {op}", "next"),
-                              (f"git -C ../live {op}", "next"), (f'git --no-pager -C "{live}" -c a.b=c {op}', "."),
+                              (f"git -C ../live {op}", "next"), (f'git --no-pager -C "{plain}" -c a.b=c {op}', "."),
                               (f"git -C ~/live {op}", "."), (f'cd "$HOME/live" && git {op}', "next"),
                               (f"cd {live} && git fetch && git {op} && make", "next"),
                               (f"git -C ~ -C live {op}", "next"), (f"git -C '../live link' {op}", "next")):
                 self.assertTrue(self.warned(form, cwd), form)
 
     def test_everything_else_passes(self):
-        live = self.home / "live"
+        live = shlex.quote(str(self.home / "live"))
         for op in self.READS:
             for form in (f"git {op}", f"git -C {live} {op}", f"cd {live} && git {op}"):
                 self.assertFalse(self.warned(form, "live"), form)

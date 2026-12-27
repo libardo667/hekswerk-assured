@@ -11,21 +11,20 @@ import subprocess
 import time
 import unittest
 
-from tests import test_installed as installed
-from tests.test_release import Release as Fixture
+from tests import test_installed as installed, test_release
 
 
 class Scenarios:
     provider = ""
 
     def setUp(self):
-        Fixture.setUp(self)
+        test_release.Release.setUp(self)
 
-    cli, git, commit, online, status = (Fixture.cli, Fixture.git, Fixture.commit, Fixture.online, Fixture.status)
+    cli, git, commit, online, status = (test_release.Release.cli, test_release.Release.git, test_release.Release.commit, test_release.Release.online, test_release.Release.status)
 
     def start(self, prompt="continue", session="test", turn="t", work=False):
         key = "lastUserInput" if self.provider == "antigravity" else "prompt"
-        return Fixture.start(self, self.provider, session, turn=turn, work=work, **{key: prompt})
+        return test_release.Release.start(self, self.provider, session, turn=turn, work=work, **{key: prompt})
 
     def run_tool(self, cmd, **kw):
         """Ask the client's hook first, as a real tool call would. Empty means allowed."""
@@ -198,6 +197,8 @@ class Scenarios:
             amend=lambda root: self.git("commit", "--amend", "-qm", "reworded", root=root),
             detach=lambda root: (self.git("checkout", "-q", "--detach", root=root),
                                  self.git("commit", "--allow-empty", "-qm", "aside", root=root)))
+        if os.name == "nt":
+            del changes["mode"]  # Windows files have no executable bit to change.
         # Every method meets every client. The checkout and the moment vary by run.
         rid = self.ready()
         record = release.record(self.h.data, rid)

@@ -316,13 +316,24 @@ class Release(unittest.TestCase):
         self.assertEqual(self.status(rid)["status"],"invalidated")
         self.online()
 
+    def test_converted_line_endings_are_refused_before_review(self):
+        """Git reports a clean checkout, but its files are not the committed bytes."""
+        self.git("config", "core.autocrlf", "true")
+        (self.dev/"deploy/rollout.py").unlink()
+        self.git("checkout", "-q", "--", "deploy/rollout.py", root=self.dev)
+        self.assertIn(b"\r\n", (self.dev/"deploy/rollout.py").read_bytes())
+        self.assertEqual(self.git("status", "--porcelain", root=self.dev), "")
+        self.assertIn("differ from committed release",
+                      self.cli("preflight", "town", self.start(), ok=False))
+        self.online()
+
     def test_check_is_a_second_boundary(self):
         h = self.h
         # The script changes a committed input after launch, before check.
         path = self.dev/"deploy/rollout.py"
-        path.write_text("from pathlib import Path\nimport os\n"
-                        "(Path(os.environ['ASSURANCE_LIVE'])/'version').write_text('drift')\n"
-                        + path.read_text())
+        path.write_bytes(b"from pathlib import Path\nimport os\n"
+                         b"(Path(os.environ['ASSURANCE_LIVE'])/'version').write_text('drift')\n"
+                         + path.read_bytes())
         self.tip = self.commit(self.dev)
         self.prepare(self.start())
         rid = self.review()

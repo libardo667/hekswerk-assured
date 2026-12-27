@@ -580,9 +580,6 @@ def require_launcher(path):
             raise ValueError("rollout launcher no longer running")
     except BlockingIOError:
         return
-    except PermissionError:
-        if os.name != "nt":  # msvcrt.locking reports contention as EACCES.
-            raise
 
 
 def report(data, args):
