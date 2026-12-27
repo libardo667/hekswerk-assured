@@ -210,9 +210,9 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         state["baseline"] = before
     else:
         now = scope.capture(root, git, state["baseline"]["parts"], contents)
-    inner = continuity.nested(data, state, event, root, prefs, now)
+    inner = continuity.nested(data, state, event, root, git, prefs, now)
     state["nested"] = sorted(inner)
-    state.setdefault("saved", {}).update(inner)
+    state.setdefault("saved", {}).update({rel: token for rel, (token, _) in inner.items()})
     state["last"] = now["content"]
     if state["round"]:
         record = state["history"][-1]
@@ -222,13 +222,8 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         record.pop("issue", None)
         if record["target"] == now["content"]:
             # Asked and answered. The same files need no second request, whatever the answer.
-            answered = {rel: part["content"] for rel, part in now["parts"].items()}
-            for rel in inner:
-                try:
-                    answered[rel] = scope.look(root, rel, git)["content"]
-                except (OSError, ValueError, RuntimeError):
-                    pass  # Then it is asked about once more.
-            continuity.note(data, state, event, root, "asked", answered)
+            continuity.note(data, state, event, root, "asked", {rel: part["content"] for rel, part in now["parts"].items()}
+                            | {rel: content for rel, (_, content) in inner.items()})
         if (read_only(state,record) and record["target"] != now["content"] or
                 record.get("drift_during_review") or
                 record.get("correction_target", now["content"]) != now["content"]):

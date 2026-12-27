@@ -869,6 +869,107 @@ class Activity(unittest.TestCase):
             self.assertEqual(self.pending(), set())
             self.wipe(sub)
 
+    def test_a_pass_clears_nested_work_only_when_it_listed_all_of_it(self):
+        """Each hides one nested change from the review of the project around it."""
+        look = scope.look
+        for p in self.clients():
+            for hidden in ("observed", "ignored", "late", None):
+                with self.subTest(client=p, hidden=hidden):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    sub = self.mine / "sub"
+                    self.wipe(self.mine)
+                    self.run_git(self.home, "init", "-q", str(self.mine))
+                    self.run_git(self.home, "init", "-q", str(sub))
+                    (sub / "tracked").touch()
+                    if hidden == "ignored":  # The outer project tracks files there, so its ignore rules apply.
+                        shutil.move(sub / ".git", self.home / "aside")
+                        (self.mine / ".gitignore").write_text("dist\n")
+                        self.run_git(self.mine, "add", "-A")
+                        self.run_git(self.mine, "commit", "-qm", "first")
+                        shutil.move(self.home / "aside", sub / ".git")
+                        (sub / "dist").mkdir()
+                    if hidden == "observed":
+                        self.data.mkdir(exist_ok=True)
+                        (self.data / "preferences.json").write_text(json.dumps(
+                            dict(observe={str(sub): attribution.identity(sub)})))
+                    secret = sub / ("dist/secret" if hidden == "ignored" else "secret")
+                    self.start(p)
+                    if hidden == "observed":
+                        secret.touch()  # By a script that never named this checkout.
+                    self.write(p, self.mine / "edit")
+                    self.write(p, sub / "tracked")
+                    if hidden == "ignored":
+                        secret.touch()
+                    self.start(p, turn="next")
+                    self.write(p, self.mine / "more", turn="next")
+                    reason = self.stop(p, turn="next")
+                    self.assertIn("mine/sub/tracked", reason)
+                    self.assertNotIn("secret", reason)
+                    self.report(p, reason, turn="next")
+                    self.attest(p, reason, "checked passed", turn="next")
+
+                    def then_written(root, rel, *args):
+                        part = look(root, rel, *args)
+                        if hidden == "late" and rel == "mine":
+                            secret.touch()
+                        return part
+                    with patch("assurance.scope.look", then_written):
+                        self.quiet(self.stop(p, turn="next", stop_hook_active=True))
+                    self.assertEqual(self.pending(), {"mine/sub"} if hidden else set())
+            self.wipe(self.mine / "sub")
+
+    def test_a_pass_compares_nested_files_with_their_own_start(self):
+        """One nested file changes twice. The review must cover both changes, not only list the file."""
+        for p in self.clients():
+            for start in ("before", "observed", "after"):
+                with self.subTest(client=p, start=start):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    sub, file = self.mine / "sub", self.mine / "sub" / "file"
+                    self.run_git(self.home, "init", "-q", str(sub))
+                    file.write_text("first")
+                    (self.mine / "edit").unlink(missing_ok=True)
+                    if start == "observed":
+                        self.data.mkdir(exist_ok=True)
+                        (self.data / "preferences.json").write_text(json.dumps(
+                            dict(observe={str(sub): attribution.identity(sub)})))
+                    self.start(p)
+                    if start == "before":
+                        self.write(p, file)
+                    elif start == "observed":
+                        file.write_text("second")
+                    self.write(p, self.mine / "edit")
+                    if start == "after":
+                        file.write_text("second")  # By a script that only named the project around it.
+                    if start != "before":
+                        self.write(p, file)
+                    self.start(p, turn="next")
+                    self.bash(p, "make -C mine", turn="next")
+                    file.write_text("last")
+                    reason = self.stop(p, turn="next")
+                    self.assertIn("mine/sub/file", reason)
+                    self.answer(p, reason, "passed", turn="next")
+                    self.assertEqual(self.pending(), set() if start == "after" else {"mine/sub"})
+                self.wipe(sub)
+
+    def test_one_command_in_both_projects_is_finished_by_one_review(self):
+        for p in self.clients():
+            sub = self.mine / "sub"
+            self.run_git(self.home, "init", "-q", str(sub))
+            (sub / "tracked").touch()
+            self.start(p)
+            self.bash(p, "make -C mine all -C mine/sub")
+            (self.mine / "a").touch()
+            (sub / "b").touch()
+            self.answer(p, self.stop(p), "failed")
+            self.start(p, turn="next")
+            self.write(p, self.mine / "more", turn="next")
+            reason = self.stop(p, turn="next")
+            self.assertIn("mine/sub/b", reason)
+            self.assertNotIn("Outside this review", reason)
+            self.answer(p, reason, "passed", turn="next")
+            self.assertEqual(self.pending(), set())
+            self.wipe(sub)
+
     def test_every_change_is_reviewed_or_still_pending(self):
         """Every order of work around two reviews. A change may leave the record only after a pass that listed it."""
         sub = self.mine / "sub"

@@ -112,7 +112,9 @@ def keep(home, state, event, root, names, session_path):
                 row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=path.stem, name=name,
                            baseline=state["baseline"]["parts"][rel], risks=state["risks"],
                            turn=state["generation"]["id"], session=session_path.name, isolated=bool(state.get("isolated")),
-                           within=[r["id"] for r in earlier if name.startswith(r["name"] + "/")],
+                           # Records whose start is known to be older. An observed checkout starts at the prompt.
+                           within=[r["id"] for r in earlier if name.startswith(r["name"] + "/")
+                                   and rel not in state.get("observed", ())],
                            created=int(time.time()))
                 if row["isolated"]:
                     row.update(request=state["contract"], preferences=state["preferences"],
@@ -143,20 +145,32 @@ def beside(home, state, event, base, git, prefs, session_path):
     scope.visit(state, base, event, home, prefs, save)
 
 
-def nested(home, state, event, root, prefs, now):
-    """Records of checkouts that this review reads completely as part of another one.
+def nested(home, state, event, root, git, prefs, now):
+    """Records of checkouts whose every change this review covers as part of another one.
 
-    That one's record must have existed when theirs was saved. Otherwise it may
-    start from files that already hold their work, and the review never shows it.
-    One that the project around it ignores is not in the snapshot.
+    A changed file counts only if the review reads it as it is now and compares
+    it with the same start or an earlier one. Anything else keeps the record.
     """
-    rows = reach(home, state, event, root, prefs)
-
-    def read(rel):
-        return any(outer in rows and rows[outer]["id"] in rows[rel].get("within", ()) and any(
-            (name + "/").startswith(rel[len(outer) + 1:] + "/") for name in part["files"])
-            for outer, part in now["parts"].items())
-    return {rel: row["id"] for rel, row in rows.items() if rel not in now["parts"] and read(rel)}
+    rows, found = reach(home, state, event, root, prefs), {}
+    for outer, part in now["parts"].items():
+        if outer not in rows:
+            continue
+        # Its record keeps the start of the whole review. The baseline moves with every request.
+        start, end = rows[outer]["baseline"]["files"], part["files"]
+        for rel, row in rows.items():
+            if rel in now["parts"] or not rel.startswith(outer + "/"):
+                continue
+            try:
+                own = scope.look(root, rel, git)
+            except (OSError, ValueError, RuntimeError):
+                continue
+            before, after = row["baseline"]["files"], own["files"]
+            later = rows[outer]["id"] in row.get("within", ())
+            inner = rel[len(outer) + 1:] + "/"
+            if all(end.get(inner + name) == after.get(name) and (later or start.get(inner + name) == before.get(name))
+                   for name in before.keys() | after.keys() if before.get(name) != after.get(name)):
+                found[rel] = row["id"], own["content"]
+    return found
 
 
 def note(home, state, event, root, key, values):
