@@ -3,8 +3,8 @@ import os
 from pathlib import Path
 import re
 
-from . import scope
-from .events import Event, Guidance, InvalidEvidence, command_directory
+from . import attribution, scope
+from .events import Event, Guidance, InvalidEvidence, Notice, command_directory, launch_command
 
 ROLE = "hekswerk_reviewer"
 AGENT = f"agents/{ROLE}.md"
@@ -77,18 +77,24 @@ def response(reason: str | Guidance | None) -> dict:
     if isinstance(reason, Guidance):
         return {"injectSteps": [{"systemMessage": {"systemMessage": reason.text}}],
                 "terminationBehavior": ""}
+    if isinstance(reason, Notice):
+        return {}  # No documented way to show a line at Stop. Status and the next turn carry it.
     return {"decision": "continue", "reason": reason} if reason else {}
 
 
-def normalize(raw: dict) -> Event | None:
-    if not isinstance(raw, dict):
-        raise ValueError("invalid Antigravity event")
+def outside_cli(raw):
     # The personal config is shared with the App and IDE. Recognize their
     # documented data directories without opening the transcript.
     transcript = raw.get("transcriptPath", "")
     if not isinstance(transcript, str):
         raise ValueError("invalid transcript path")
-    if re.search(r"\.gemini/antigravity(?:-ide)?/", transcript.replace("\\", "/"), re.I):
+    return re.search(r"\.gemini/antigravity(?:-ide)?/", transcript.replace("\\", "/"), re.I) is not None
+
+
+def normalize(raw: dict) -> Event | None:
+    if not isinstance(raw, dict):
+        raise ValueError("invalid Antigravity event")
+    if outside_cli(raw):
         return None
     name = raw.get("hookEventName")
     if name not in ("PreInvocation", "PreToolUse", "PostToolUse", "Stop"):
@@ -101,9 +107,13 @@ def normalize(raw: dict) -> Event | None:
     if cwd == "":
         return None
     if session != root:
-        # A child cannot start, continue or cancel a review. Only observe a
-        # tagged delivery to this parent. The core also checks the round ID.
+        # A child cannot start, continue or cancel a review. Its tool calls count
+        # as this turn's work. Otherwise only observe a tagged delivery to this
+        # parent. The core also checks the round ID.
         call = raw.get("toolCall")
+        if (name == "PreToolUse" and isinstance(call, dict)
+                and isinstance(cwd, str) and "\0" not in cwd and Path(cwd).is_absolute()):
+            return scoped(raw, root, cwd, child=True)
         if (name == "PostToolUse" and isinstance(call, dict) and call.get("name") == "send_message"
                 and isinstance(call.get("args"), dict) and call["args"].get("Recipient") == root):
             message = call["args"].get("Message")
@@ -118,8 +128,7 @@ def normalize(raw: dict) -> Event | None:
     if any(raw.get(k) for k in ("cancelled", "canceled", "interrupted", "aborted")):
         return Event("cancel", session, cwd)
     if name == "PreToolUse":
-        call = raw.get("toolCall") or {}
-        return Event("scope", session, cwd, targets=scope.targets(call.get("name"), call.get("args")))
+        return scoped(raw, session, cwd)
     if name == "PreInvocation":
         number = raw.get("invocationNum")
         prompt = raw.get("lastUserInput", "")
@@ -146,6 +155,16 @@ def normalize(raw: dict) -> Event | None:
         return tool_event(raw, session, cwd)
     except ValueError as error:
         raise InvalidEvidence(Event("command", session, cwd), error) from error
+
+
+def scoped(raw, session, cwd, child=False):
+    call = raw.get("toolCall") or {}
+    tool, params = call.get("name"), call.get("args")
+    cmd = launch_command(tool, params)
+    return Event("scope", session, cwd, targets=scope.targets(tool, params),
+                 inspection=scope.inspection(tool, params),
+                 edits=attribution.intents(tool, params), command=cmd, child=child,
+                 tool_cwd=command_directory(raw, params) if cmd else "")
 
 
 def tool_event(raw, session, cwd):

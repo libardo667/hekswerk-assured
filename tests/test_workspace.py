@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from unittest.mock import patch
 
-from assurance.workspace import discover, snapshot, changes
+from assurance.workspace import changes, discover, same, snapshot
 from evaluation import create
 
 GIT = shutil.which("git")
@@ -169,6 +169,30 @@ class Workspace(unittest.TestCase):
         repo = self.temp / "plain"
         repo.mkdir()
         self.assertEqual(discover(repo), repo)
+
+    def test_content_ignores_git_bookkeeping_but_not_a_submodule_revision(self):
+        root = self.temp / "app"
+        root.mkdir()
+        git(root, "init")
+        (root / "file").write_text("one")
+        first = snapshot(root, GIT)
+        git(root, "add", "file")
+        staged = snapshot(root, GIT)
+        git(root, "commit", "-qm", "one")
+        committed = snapshot(root, GIT)
+        self.assertEqual(len({s["id"] for s in (first, staged, committed)}), 3)
+        self.assertTrue(same(first, staged) and same(first, committed))
+        seen = [committed]
+        for change in ("1" * 40, "2" * 40):  # A submodule nobody checked out has only its revision.
+            (root / "sub").mkdir(exist_ok=True)
+            git(root, "update-index", "--add", "--cacheinfo", f"160000,{change},sub")
+            seen.append(snapshot(root, GIT))
+        (root / "file").chmod(0o755)
+        (root / "file").write_text("two")
+        seen.append(snapshot(root, GIT))
+        for i, a in enumerate(seen):
+            for b in seen[i+1:]:
+                self.assertFalse(same(a, b))
 
     def test_embedded_repository(self):
         outer = create("ledger", self.temp / "repo")

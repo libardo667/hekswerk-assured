@@ -1,26 +1,41 @@
 name: Verify
 
+# A branch is checked through its pull request. Running each push as well
+# would double the wait for the few hosted Macs.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A newer push makes the older run of the same pull request pointless.
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 jobs:
   verify:
-    name: ${{ matrix.os }} / Python ${{ matrix.python }}
+    name: ${{ matrix.os }} / Python ${{ matrix.python }} / part ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python: ['3.13']
-        include:
-          - os: ubuntu-latest
+        python: ['3.13', '3.11']
+        part: [1, 2, 3]
+        exclude:
+          - os: macos-latest
+          - os: windows-latest
             python: '3.11'
+        # Hosted Macs are scarce. One runs all parts side by side.
+        include:
+          - os: macos-latest
+            python: '3.13'
+            part: all
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,9 +51,34 @@ jobs:
       - name: Check release digest and replay all three providers
         run: python -I -S -B showcase/trials/command_evidence.py
       - name: Test offline installation, behavior and portability
-        run: python -B -m unittest discover -v
+        if: matrix.part != 'all'
+        run: python -B tests/part.py ${{ matrix.part }}/3
+      - name: Test all parts side by side
+        if: matrix.part == 'all'
+        run: |
+          for part in 1 2 3; do python -B tests/part.py $part/3 > part-$part.log 2>&1 & pids="$pids $!"; done
+          failed=0; for pid in $pids; do wait $pid || failed=1; done
+          tail -n 60 part-*.log; exit $failed
       - name: Check the separate recovery hook and replay the recorded trials
-        if: runner.os == 'Linux' && matrix.python == '3.13'
+        if: runner.os == 'Linux' && matrix.python == '3.13' && matrix.part == 1
         run: |
           python -B showcase/profiles/test_post_compaction_guard.py
           python -I -S -B showcase/trials/replay.py
+
+  # The names the main branch requires. Each passes only when every part above passed.
+  verified:
+    name: ${{ matrix.system }}
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        system:
+          - ubuntu-latest / Python 3.13
+          - ubuntu-latest / Python 3.11
+          - macos-latest / Python 3.13
+          - windows-latest / Python 3.13
+    steps:
+      - name: Require every part on every system
+        run: test "${{ needs.verify.result }}" = success

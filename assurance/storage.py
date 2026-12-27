@@ -3,7 +3,8 @@ import hashlib
 import json
 import os
 import tempfile
-from contextlib import contextmanager
+import time
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 
@@ -35,9 +36,28 @@ def unique(items):
     return result
 
 
+def patiently(action, *args):
+    """Windows refuses to open, replace or delete a file another process has open.
+
+    Hooks read each other's records without a lock, an instant at a time.
+    """
+    deadline = time.monotonic() + 2
+    while True:
+        try:
+            return action(*args)
+        except PermissionError:
+            if os.name != "nt" or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.01)
+
+
+def remove(path):
+    patiently(path.unlink, True)
+
+
 def read(path, default=None):
     try:
-        return json.loads(path.read_bytes(), object_pairs_hook=unique)
+        return json.loads(patiently(path.read_bytes), object_pairs_hook=unique)
     except FileNotFoundError:
         return default
 
@@ -51,7 +71,7 @@ def atomic(path, content, mode=0o600):
             stream.flush()
             os.fsync(stream.fileno())
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        patiently(os.replace, tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
@@ -64,10 +84,29 @@ def locked(path):
         if os.name == "nt":
             import msvcrt
             stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            except PermissionError as error:  # How Windows reports a taken lock.
+                raise BlockingIOError(*error.args) from None
         else:
             import fcntl
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+@contextmanager
+def session_lock(path, *, wait):
+    """Wait only for acquisition. Never retry work done inside the lock."""
+    deadline = time.monotonic() + 15
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(locked(path.with_suffix(".lock")))
+                break
+            except BlockingIOError:
+                if not wait or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.02)
         yield
 
 

@@ -227,10 +227,16 @@ class Blind(unittest.TestCase):
         self.enterContext(chdir(self.root))
         self.enterContext(patch.object(reviewer, "Codex", return_value=model))
         self.event("start")
+        self.event("work")
         self.path.write_bytes(CODE.rstrip()+b" if n <= 100 else 1\n" if broken else CODE+b"\n")
         return self.event("stop").split("assurance measure ")[1].splitlines()[0]
 
     def event(self, kind):
+        if kind == "work":
+            raw = dict(hook_event_name="PreToolUse", session_id="s", turn_id="t", cwd=str(self.root), tool_name="Bash",
+                       tool_input={"command":"make"}, hookEventName="PreToolUse", conversationId="c",
+                       rootConversationId="c", toolCall={"name":"run_command", "args":{"CommandLine":"make"}})
+            return lifecycle.handle(self.home, self.provider, installation.ADAPTERS[self.provider], raw, None, self.build)
         if self.provider == "codex":
             name = {"start":"UserPromptSubmit", "stop":"Stop", "cancel":"Interrupt",
                     "echo":"PostToolUse"}[kind]
@@ -246,6 +252,86 @@ class Blind(unittest.TestCase):
 
     def state(self):
         return lifecycle.load(next((self.home/"sessions").glob("*.json")))
+
+    def test_paused_measurement_uses_original_request_then_forgets_it(self):
+        for provider in ("codex", "antigravity"):
+            with self.subTest(provider=provider):
+                self.path.write_bytes(CODE)
+                prior = self.setup_hook(provider)
+                tag = "assured-pause-" + self.state()["generation"]["id"][:16]
+                cwd = str(self.root)
+                if provider == "codex":
+                    pause = dict(hook_event_name="PostToolUse", session_id="s", turn_id="t", cwd=cwd,
+                                 tool_name="Bash", tool_input={"command":"echo " + tag}, tool_response=tag)
+                    reply = dict(hook_event_name="UserPromptSubmit", session_id="s", turn_id="reply",
+                                 cwd=cwd, prompt="yes")
+                    stop = dict(hook_event_name="Stop", session_id="s", turn_id="reply",
+                                cwd=cwd, stop_hook_active=False)
+                else:
+                    base = dict(conversationId="c", rootConversationId="c", cwd=cwd)
+                    pause = dict(base, hookEventName="PostToolUse", result=tag,
+                                 toolCall={"name":"run_command", "args":{"CommandLine":"echo " + tag}})
+                    reply = dict(base, hookEventName="PreInvocation", lastUserInput="yes", invocationNum=0)
+                    stop = dict(base, hookEventName="Stop", fullyIdle=True, executionNum=0,
+                                terminationReason="NO_TOOL_CALL")
+
+                def send(raw):
+                    return lifecycle.handle(self.home, provider, installation.ADAPTERS[provider], raw, None, self.build)
+
+                send(pause)
+                self.assertIsNone(self.event("stop"))
+                send(reply)
+                # Conversation alone measures nothing. The next command continues it.
+                self.assertNotIsInstance(send(stop), str)
+                self.assertTrue(any((self.home/"pending").glob("*/*.json")))
+                work = dict(reply, turn_id="work", invocationNum=0, prompt="go on", lastUserInput="go on")
+                send(work)
+                call = dict(hook_event_name="PreToolUse", tool_name="Bash", tool_input={"command":"make"}, turn_id="work",
+                            hookEventName="PreToolUse", toolCall={"name":"run_command", "args":{"CommandLine":"make"}})
+                send({k:v for k,v in work.items() if k != "prompt"} | call)
+                stop = dict(stop, turn_id="work")
+                with self.assertRaises(ValueError):
+                    measurement.measure(self.home, prior)
+                reason = send(stop)
+                self.assertIn("Read-only", reason)
+                ticket = reason.split("assurance measure ")[1].splitlines()[0]
+                requests = []
+                def observe(role, brief, data):
+                    if role == "contract":
+                        requests.append(data["request"])
+                    return model(role, brief, data)
+                with patch.object(reviewer, "Codex", return_value=observe):
+                    self.assertEqual(measurement.measure(self.home, ticket)["status"], "matched")
+                self.assertEqual(requests, [REQUEST])
+                self.assertIsNone(send(stop))
+                self.assertFalse(any((self.home/"sessions").glob("*.request")))
+                self.assertFalse(any((self.home/"pending").glob("*/*.json")))
+                for item in (self.home/"sessions").glob("*.json"):
+                    item.unlink()
+
+    def test_decision_can_be_resolved_without_losing_the_original(self):
+        ticket = self.setup_hook("codex")
+        answer = "Mass is measured in grams."
+        def ask(role, brief, data):
+            if role == "contract":
+                self.assertIn(REQUEST, data["request"])
+                if answer not in data["request"]:
+                    return dict(consequential=False, question="Specify the mass unit.", effects=[])
+            return model(role, brief, data)
+
+        with patch.object(reviewer, "Codex", return_value=ask):
+            self.assertEqual(measurement.measure(self.home, ticket)["status"], "needs_decision")
+            self.assertIsNone(self.event("stop"))
+            def send(kind):
+                raw = dict(hook_event_name=kind, session_id="s", turn_id="next", cwd=str(self.root),
+                           prompt=answer, stop_hook_active=False)
+                return lifecycle.handle(self.home, "codex", installation.ADAPTERS["codex"], raw, None, self.build)
+
+            send("UserPromptSubmit")
+            fresh = send("Stop").split("assurance measure ")[1].splitlines()[0]
+            self.assertEqual(measurement.measure(self.home, fresh)["status"], "matched")
+            self.assertIsNone(send("Stop"))
+        self.assertFalse(any((self.home/"pending").glob("*/*.json")))
 
     def test_repair_keeps_original_contract(self):
         ticket = self.setup_hook("codex", broken=True)

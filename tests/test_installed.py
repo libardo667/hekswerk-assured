@@ -43,6 +43,24 @@ class Installed(unittest.TestCase):
             stub.chmod(0o700)
         self.env["PATH"] = str(tools) + os.pathsep + self.env.get("PATH", "")
 
+    def test_hooks_start_from_a_folder_without_spaces(self):
+        """Without quotes around the path, Git Bash used to drop the backslashes of a Windows path."""
+        tmp = tempfile.TemporaryDirectory(prefix="plain")
+        self.addCleanup(tmp.cleanup)
+        plain = Path(tmp.name).resolve()
+        self.temp, self.cwd = plain, plain / "project"
+        self.cwd.mkdir()
+        self.data = plain / "data"
+        self.launcher = self.data / "bin" / self.launcher.name
+        self.env.update(HOME=str(plain), USERPROFILE=str(plain), CODEX_HOME=str(plain / "codex"),
+                        CLAUDE_CONFIG_DIR=str(plain / "claude"), ASSURANCE_HOME=str(self.data),
+                        ASSURANCE_BIN=str(self.data / "bin"))
+        self.setup_hooks()
+        for p in PROVIDERS:
+            self.start(p)
+            (self.cwd / f"{p}.txt").write_text("work")
+            self.assertIn(f"{p}.txt", self.stop(p)["reason"])
+
     def test_doctor_reports_absent_providers(self):
         self.setup_hooks()
         self.env["PATH"] = str(self.launcher.parent)
@@ -92,21 +110,32 @@ class Installed(unittest.TestCase):
                 body.update(executionNum=0, terminationReason="NO_TOOL_CALL", fullyIdle=True,
                             continuationActive=False)
         body.update(fields)
-        result = subprocess.run(program, shell=True, env=self.env, cwd=self.cwd, capture_output=True,
+        if os.name == "nt" and provider == "claude":  # Claude Code starts hooks in Git Bash there.
+            bash = next(p for p in (parent / "bin" / "bash.exe" for parent in Path(shutil.which("git")).parents)
+                        if p.exists())
+            program = [str(bash), "-c", program]
+        result = subprocess.run(program, shell=isinstance(program, str), env=self.env, cwd=self.cwd, capture_output=True,
                                 input=json.dumps(body), text=True, timeout=25)
         self.assertEqual(result.returncode, 0, result.stderr)
         if not errors:
             self.assertFalse(result.stderr, result.stderr)
         return json.loads(result.stdout or "{}")
 
-    def start(self, p, **kw):
-        return self.hook(p, "UserPromptSubmit" if p != "antigravity" else "PreInvocation", **kw)
+    def start(self, p, work=True, **kw):
+        """A turn that runs some command. Pass work=False for conversation or lookups only."""
+        out = self.hook(p, "UserPromptSubmit" if p != "antigravity" else "PreInvocation", **kw)
+        if work:
+            self.before(p, cmd="make", **{k: v for k, v in kw.items() if k in ("session", "turn", "cwd", "errors")})
+        return out
 
     def stop(self, p, continued=False, **kw):
+        """What makes the agent continue. A line shown only to the user is kept in self.notice."""
         if continued:
             kw.update({"stop_hook_active": True} if p != "antigravity" else
                       {"executionNum": 1, "continuationActive": True})
-        return self.hook(p, "Stop", **kw)
+        answer = self.hook(p, "Stop", **kw)
+        self.notice = answer.pop("systemMessage", "")
+        return answer
 
     @staticmethod
     def tag(reason):
@@ -150,6 +179,115 @@ class Installed(unittest.TestCase):
         patch = f"*** Begin Patch\n*** Add File: {file}\n+first\n*** End Patch"
         return self.hook(p, "PreToolUse", tool_name="apply_patch", tool_input={"patch":patch}, **extra)
 
+    def test_observed_cross_client_evidence(self):
+        self.setup_hooks()
+        repo = self.temp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env=self.env)
+        target = repo / "shared"
+        target.write_bytes(b"old")
+        self.cli("observe", str(repo), "--dry-run", installed=True)
+        self.start("codex", session="dry")
+        target.write_bytes(b"dry")
+        self.assertFalse(self.stop("codex", session="dry"))
+        self.cli("observe", str(repo), installed=True)
+        for p in PROVIDERS:
+            self.start(p)
+        self.before("codex", cmd="git -C repo status")
+        self.hook("claude", "PreToolUse", tool_name="Write",
+                  tool_input={"file_path":str(target), "content":"private content"})
+        target.write_bytes(b"private content")
+        self.before("antigravity", file=target)
+        target.write_bytes(b"other writer")
+        self.before("codex", file=repo / "second")
+        (repo / "second").write_bytes(b"new")
+        for p in PROVIDERS:
+            reason = self.stop(p)["reason"]
+            self.assertIn("multiple turns", reason)
+            self.assertIn("claude (" + ("this" if p == "claude" else "another") + " turn) bytes differ", reason)
+            self.assertIn("antigravity (" + ("this" if p == "antigravity" else "another") + " turn)", reason)
+            self.assertIn("codex (" + ("this" if p == "codex" else "another") + " turn)", reason)
+            self.assertEqual(reason.count("codex ("), 1)
+            self.assertIn("Read-only review", reason)
+            self.assertNotIn("private content", reason)
+        journal = self.data / "edit-requests.json"
+        for value in (b"private content", b"shared", b"git -C repo status"):
+            self.assertNotIn(value, journal.read_bytes())
+        self.cli("unobserve", str(repo), installed=True)
+        self.assertFalse(journal.exists())
+        self.start("codex", session="off")
+        target.write_bytes(b"off")
+        self.assertFalse(self.stop("codex", session="off"))
+
+    def test_project_review_respects_nested_observation(self):
+        self.setup_hooks()
+        outer = self.temp / "outer"
+        inner = outer / "nested"
+        for root in (outer, inner):
+            subprocess.run(["git", "init", "-q", str(root)], check=True, env=self.env)
+        target = inner / "app.py"
+        target.write_bytes(b"old")
+        self.cli("observe", str(inner), installed=True)
+        self.cwd = outer
+        self.start("codex", session="outer")
+        (outer / "nested-sibling").write_bytes(b"ordinary")
+        self.assertIn("One in-scope repair pass", self.stop("codex", session="outer")["reason"])
+        self.start("codex", session="external")
+        target.write_bytes(b"external")
+        reason = self.stop("codex", session="external")["reason"]
+        self.assertIn("nested/app.py", reason)
+        self.assertIn("Read-only review", reason)
+        self.assertIn("unattributed", reason)
+        self.start("codex", session="direct")
+        self.before("codex", file=target, session="direct")
+        target.write_bytes(b"changed")
+        reason = self.stop("codex", session="direct")["reason"]
+        self.assertIn("codex (this turn)", reason)
+        self.cli("unobserve", str(inner), installed=True)
+        self.cli("observe", str(outer), installed=True)
+        self.cwd = inner
+        self.start("claude")
+        self.before("claude", file=target)
+        target.write_bytes(b"inner")
+        reason = self.stop("claude")["reason"]
+        self.assertIn("Read-only review", reason)
+        self.assertIn("claude (this turn)", reason)
+
+    def test_unobserve_relative_path_revokes_home_coverage(self):
+        self.setup_hooks()
+        repo = self.temp / "repo"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env=self.env)
+        (repo / "docs").mkdir()
+        self.cli("observe", str(repo), installed=True)
+        self.cwd = repo / "docs"
+        self.cli("unobserve", "..", installed=True)
+        self.cwd = self.temp
+        self.start("codex")
+        (repo / "app").write_bytes(b"external")
+        self.assertFalse(self.stop("codex"))
+        self.cli("unobserve", "unknown", installed=True, ok=False)
+        self.cli("observe", str(repo), installed=True)
+        repo.rename(self.temp / "away")
+        self.cli("unobserve", str(repo), installed=True)
+        self.assertEqual(json.loads((self.data / "preferences.json").read_bytes())["observe"], {})
+
+    def test_observed_hidden_command(self):
+        self.setup_hooks()
+        repo = self.temp / "hidden"
+        subprocess.run(["git", "init", "-q", str(repo)], check=True, env=self.env)
+        script = self.temp / "update.py"
+        script.write_text("from pathlib import Path\n"
+                          "p = next(p for p in Path.cwd().iterdir() if (p/'.git').is_dir())\n"
+                          "with (p/'changed').open('ab') as stream: stream.write(b'x')\n")
+        self.cli("observe", str(repo), installed=True)
+        for p in PROVIDERS:
+            self.start(p)
+            self.before(p, cmd="python update.py")
+            subprocess.run([sys.executable, "-I", str(script)], cwd=self.temp, check=True, env=self.env)
+            reason = self.stop(p)["reason"]
+            self.assertIn("hidden/changed", reason)
+            self.assertIn("unattributed", reason)
+            self.assertIn("Read-only review", reason)
+
     def test_isolated_opt_in_stays_with_authorized_clients(self):
         from assurance.storage import digest, encode
 
@@ -176,7 +314,8 @@ class Installed(unittest.TestCase):
                 self.start(client)
                 target.write_text(client)
                 self.assertIn(" measure ", self.stop(client)["reason"])
-        self.assertEqual(len(list(sessions.glob("*.request"))), 2)
+        # One for the open turn and one for its pending record, per authorized client.
+        self.assertEqual(len(list(sessions.glob("*.request"))), 4)
 
     def test_codex_expands_home_before_resolving_tool_directory(self):
         self.setup_hooks()
@@ -187,7 +326,7 @@ class Installed(unittest.TestCase):
                 session = str(i)
                 self.start("codex", session=session)
                 path = '~/"projects/my app"' if prefix == "~" else f'"{prefix}/projects/my app"'
-                self.before("codex", cmd=f"git -C {path} status", session=session, tool_cwd=str(self.temp))
+                self.before("codex", cmd=f"make -C {path}", session=session, tool_cwd=str(self.temp))
                 (repo / "result").write_text(session)
                 reason = self.stop("codex", session=session).get("reason", "")
                 self.assertIn("projects/my app/result", reason)
@@ -687,7 +826,7 @@ console.log(process.argv[1], JSON.stringify(rows));
         self.assertFalse(self.stop("codex", True))
         self.assertIn("incomplete", self.cli("status", installed=True))
 
-    def test_later_review_scan_failure_disarms_pass(self):
+    def test_new_git_marker_during_review_stops_before_foreign_scan(self):
         self.setup_hooks()
         self.cwd = self.temp / "app"
         self.cwd.mkdir()
@@ -696,18 +835,47 @@ console.log(process.argv[1], JSON.stringify(rows));
         reason = self.stop("codex")["reason"]
         self.reviewer("codex", self.tag(reason))
         self.attest("codex", reason)
+        marker = self.cwd / ".git"
+        marker.write_text("invalid")
+        with self.assertRaisesRegex(AssertionError, "Git inventory failed"):
+            self.reviewer("codex", self.tag(reason))
+        marker.unlink()
+        self.assertFalse(self.stop("codex", True))
+        status = self.cli("status", installed=True)
+        self.assertNotIn("review_reported", status)
+        self.assertIn("Pending review", status)
+        self.start("codex", turn="next")
+        (self.cwd / "more").touch()
+        self.assertIn('"source"', self.stop("codex", turn="next")["reason"])
+
+    def test_later_review_scan_failure_disarms_pass(self):
+        self.setup_hooks()
+        self.cwd = self.temp / "app"
+        self.cwd.mkdir()
+        # Keep Git identity stable so the evidence path reaches inventory.
+        subprocess.run(["git", "init", "-q"],cwd=self.cwd,env=self.env,check=True)
+        self.start("codex")
+        (self.cwd / "source").touch()
+        reason = self.stop("codex")["reason"]
+        self.reviewer("codex", self.tag(reason))
+        self.attest("codex", reason)
         # A temporary invalid Git marker forces a scan error without allocating
         # an oversized file or reaching into user configuration.
         marker = self.cwd / ".git"
+        parked = self.temp / "original-metadata"
+        marker.rename(parked)
         marker.write_text("invalid")
         self.hook("codex", "SubagentStop", errors=True, agent_type="hekswerk_reviewer",
                   last_assistant_message=self.tag(reason) + " late findings")
         marker.unlink()
+        parked.rename(marker)
         self.assertFalse(self.stop("codex", True))
         status = self.cli("status", installed=True)
         self.assertIn("Git inventory failed", status)
         self.assertIn("incomplete", status)
         self.assertNotIn("review_reported", status)
+        self.start("codex", turn="next")
+        self.assertIn('"source"', self.stop("codex", turn="next")["reason"])
 
     def test_same_task_counter_reset_keeps_earlier_edits(self):
         self.setup_hooks()
@@ -721,12 +889,22 @@ console.log(process.argv[1], JSON.stringify(rows));
         reason = self.stop(p)["reason"]
         self.assertIn('"early"', reason)
         self.assertFalse(self.stop(p, True))
+        self.start(p, lastUserInput="[assurance retry]")
+        retry = self.stop(p)["reason"]
+        self.assertIn('"early"', retry)
+        self.assertIn("Read-only", retry)
+        self.assertNotEqual(self.tag(reason), self.tag(retry))
+        self.reviewer(p, self.tag(retry))
+        self.attest(p, retry)
+        self.assertFalse(self.stop(p, True))
+        self.assertNotIn("Pending review", self.cli("status", installed=True))
         self.start(p)
         self.assertFalse(self.stop(p))
         self.start(p)
         (self.cwd / "later").touch()
         self.start(p, lastUserInput="different request")
-        self.assertFalse(self.stop(p))
+        # The first turn never reached Stop. Its edit is still owed a review.
+        self.assertIn('"later"', self.stop(p)["reason"])
 
     def test_launch_without_delivery_is_insufficient(self):
         self.setup_hooks()

@@ -6,9 +6,9 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from . import evidence as checks, policy, workspace
-from . import scope
+from . import attribution, continuity, deployment, process, release, scope
 from .events import Guidance, InvalidEvidence
-from .storage import atomic, digest, encode, locked, preferences, read
+from .storage import atomic, digest, encode, locked, patiently, preferences, read, remove, session_lock
 
 LIVE = {"tracking", "review_requested"}
 TTL = 24 * 3600
@@ -39,11 +39,12 @@ def start(old, event, root, provider, mode, git):
     previous = None
     if old:
         previous = "interrupted" if old["status"] in LIVE else old["status"]
-    snap = scope.capture(root, git)
+    # A turn from home learns its checkouts as it works in them.
+    baseline = scope.capture(root, git, () if root == Path.home().resolve() else ("",))
     return dict(provider=provider, workspace=digest(str(root)), turn=digest(event.turn),
                 prompt=digest(event.prompt), policy=mode, status="tracking", previous=previous,
-                started=int(time.time()), round=0, baseline=snap, initial=snap["id"],
-                risks=policy.signals(event.prompt), history=[], invocation=event.invocation)
+                started=int(time.time()), round=0, baseline=baseline, told=(old or {}).get("told", []),
+                risks=policy.signals(event.prompt), history=[], activity=[], invocation=event.invocation)
 
 
 def is_repeat(state, event):
@@ -62,6 +63,10 @@ def tagged(state, event):
     return bool(re.search(rf"(?<![\w-])assured-review-{state['token']}(?![\w-])", event.output))
 
 
+def read_only(state, record):
+    return bool(state.get("resumed") or state.get("linked_pause") or record.get("read_only"))
+
+
 def observe(state, event, root, git):
     """Observe native tool events, never run the reported command or trust its text."""
     if event.kind == "command" and event.command.strip().startswith("echo assured-pause-"):
@@ -75,7 +80,16 @@ def observe(state, event, root, git):
     if state.get("isolated") or state["status"] != "review_requested":
         return False
     record = state["history"][-1]
-    if event.kind in {"reviewer", "delivery"}:
+    reviewer = event.kind in {"reviewer", "delivery"}
+
+    def fingerprint():
+        current = scope.capture(root, git, state["baseline"]["parts"])["content"]
+        if ((reviewer or read_only(state,record)) and current != record["target"]
+                or record.get("correction_target", current) != current):
+            record["drift_during_review"] = True
+        return current
+
+    if reviewer:
         if event.kind == "delivery":
             if not record["reviewers"]:
                 return False
@@ -103,8 +117,7 @@ def observe(state, event, root, git):
             record.pop(key, None)
         if event.failed or not event.output.strip():
             record["review_error"] = True
-        if scope.capture(root, git, state["baseline"])["id"] != record["target"]:
-            record["drift_during_review"] = True
+        fingerprint()
     else:
         pattern = rf"echo assured-{state['token']} (checked|clean|repaired|unresolved|unavailable) (passed|failed|incomplete)"
         match = re.fullmatch(pattern, event.command.strip())
@@ -112,7 +125,7 @@ def observe(state, event, root, git):
         record.pop("reported_on", None)
         if match and not event.failed and re.search(
                 r"(?m)^[ \t]*" + r"\s+".join(match[0].split()[1:]) + r"[ \t\r]*$", event.output):
-            record["reported_on"] = scope.capture(root, git, state["baseline"])["id"]
+            record["reported_on"] = fingerprint()
             outcome, result = match.groups()
             if outcome == "checked":
                 outcome = "clean" if record["reported_on"] == record["target"] else "repaired"
@@ -125,7 +138,7 @@ def observe(state, event, root, git):
                 "input_hash": digest(encode([str(directory), event.command])),
                 "output_hash": digest(event.output),
                 "failed": event.failed, "nonempty": bool(event.output.strip()),
-                "snapshot": scope.capture(root, git, state["baseline"])["id"],
+                "snapshot": fingerprint(),
             }
             # Incidental commands neither supply nor replace a measured comparison.
             if "assured-check-" + state["token"] in event.command:
@@ -160,38 +173,73 @@ def observe(state, event, root, git):
     return True
 
 
-def stop(state, event, root, git, dispatch):
+def delivered(record):
+    """Every launch requires a distinct final result."""
+    return (bool(record["reviewers"]) and record.get("signal") != "dispatch"
+            and (record.get("signal") != "child_message" or record["deliveries"] == record["reviewers"]))
+
+
+def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=None):
     if state["status"] not in LIVE:
         return
-    if event.continued and not state["round"]:
+    if event.continued and not state["round"] and not state.get("after_release"):
         close(state, "foreign_continuation")
         return
-    now = scope.capture(root, git, state["baseline"])
-    state["last"] = now["id"]
+    contents = {} if "observing_since" in state else None
+    first = not state["round"]
+    prefs = preferences(data)
+    release_prompt = release.review(data, state, prefs, event, git) if first and state.get("release_handle") else None
+    if first:
+        if not (release_prompt or state.get("deployment") or state.get("retry") or state.get("worked")):
+            close(state, "review_pending" if continuity.settle(data, state, event, root, git, prefs) else "unchanged")
+            return
+        landed = release.landed(data, state)
+        places = [*(release.roots(data, state) if release_prompt else ()), *(landed or ())[:1]]
+        # A turn started in a project keeps it in view through a release review and after it.
+        moved = ([""] if release_prompt else []) if "" in state["baseline"]["parts"] else [
+            Path(p).relative_to(root).as_posix() for p in places if Path(p).is_relative_to(root)]
+        if landed and not release_prompt:
+            state["activity"] = sorted({*state["activity"], *moved})
+            moved = []
+        before, now, outcome = continuity.gather(
+            data, state, event, root, git, prefs, forced=[*state.get("deployment", ()), *moved], landed=landed, contents=contents)
+        if not now["parts"] and not release_prompt:
+            left = continuity.reach(data, state, event, root, prefs)
+            close(state, outcome or ("review_pending" if left else "incomplete" if state.get("unread") else "unchanged"))
+            return
+        state["baseline"] = before
+    else:
+        now = scope.capture(root, git, state["baseline"]["parts"], contents)
+    inner = continuity.nested(data, state, event, root, git, prefs, now)
+    state["nested"] = sorted(inner)
+    state.setdefault("saved", {}).update({rel: token for rel, (token, _) in inner.items()})
+    state["last"] = now["content"]
     if state["round"]:
         record = state["history"][-1]
-        record["end"] = now["id"]
+        record["end"] = now["content"]
         outcome, result = record.get("report", (None, None))
         tool = record.get("last_tool", {})
         record.pop("issue", None)
-        if (record.get("drift_during_review") or
-                record.get("correction_target", now["id"]) != now["id"]):
+        if record["target"] == now["content"]:
+            # Asked and answered. The same files need no second request, whatever the answer.
+            continuity.note(data, state, event, root, "asked", {rel: part["content"] for rel, part in now["parts"].items()}
+                            | {rel: content for rel, (_, content) in inner.items()})
+        if (read_only(state,record) and record["target"] != now["content"] or
+                record.get("drift_during_review") or
+                record.get("correction_target", now["content"]) != now["content"]):
             close(state, "ownership_uncertain")
             return
         if outcome in ("unavailable", "unresolved") or record.get("review_error"):
             close(state, "review_unresolved")
             return
-        if record.get("reported_on", now["id"]) != now["id"]:
+        if record.get("reported_on", now["content"]) != now["content"]:
             close(state, "stale_after_report")
             return
-        if (not record["reviewers"] or record.get("signal") == "dispatch" or
-                (record.get("signal") == "child_message" and
-                 record["deliveries"] != record["reviewers"])):
-            # Every launch requires distinct final findings before a repair or report.
+        if not delivered(record):
             record["issue"] = "missing reviewer result"
             close(state, "incomplete")
             return
-        changed = now["id"] != record["target"]
+        changed = now["content"] != record["target"]
         expected = "repaired" if changed else "clean"
         if not record.get("prediction") or record.get("prediction_error"):
             record["issue"] = "missing, invalid or conflicting reviewer prediction"
@@ -203,7 +251,7 @@ def stop(state, event, root, git, dispatch):
             record["issue"] = "missing or inconsistent parent report"
         elif record.get("invalid_comparison"):
             record["issue"] = "invalid measurements or reviewer pair mismatch"
-        elif (tool.get("snapshot") != now["id"] or tool.get("failed") or
+        elif (tool.get("snapshot") != now["content"] or tool.get("failed") or
               not tool.get("nonempty") or tool.get("comparisons") != 2 or
               tool.get("prediction") != record["prediction"]):
             record["issue"] = "no matching comparison after final reviewer on current snapshot"
@@ -213,7 +261,7 @@ def stop(state, event, root, git, dispatch):
             if (result == "passed" and not record.get("correction")
                     and not record.get("failures")):
                 record["correction"] = record["issue"]
-                record["correction_target"] = now["id"]
+                record["correction_target"] = now["content"]
                 record.pop("report", None)
                 record.pop("reported_on", None)
                 record.pop("last_tool", None)
@@ -226,39 +274,92 @@ def stop(state, event, root, git, dispatch):
         if state["round"] >= policy.ROUNDS[state["policy"]]:
             close(state, "stale_budget_exhausted")
             return
-    elif now["id"] == state["initial"]:
-        close(state, "no_checkout" if now.get("heads") == {} else "unchanged")
-        return
-    paths = workspace.changes(state["baseline"], now)
-    if "heads" in now:
-        before = state["baseline"]["heads"]
-        changed = {rel: tip for rel, tip in before.items()
-                   if now["heads"][rel] != tip or any(p.startswith(rel + "/") for p in paths)}
+    if not first and state.get("release_handle"):
+        release_prompt = release.review(data, state, prefs, event, git)
+    if release_prompt:
+        dispatch = release_prompt + dispatch
+    if first:
+        # Everything under review stays on record until it passes, also when nobody answers.
+        continuity.keep(data, state, event, root, before["parts"], session_path)
+        rows = continuity.reach(data, state, event, root, prefs)
+        state["resumed"] = [rel for rel in before["parts"] if state.get("retry") and not state.get("worked")
+                            or rel in rows and rows[rel].get("turn") != state["generation"]["id"]]
+        state["risks"] = sorted(set(state["risks"]).union(*(rows[rel]["risks"] for rel in before["parts"] if rel in rows)))
+    # Also after a repair that reached another project.
+    state["elsewhere"] = sorted(continuity.reach(data, state, event, root, prefs).keys() - state["baseline"]["parts"].keys()
+                                - inner.keys())
+    if state["elsewhere"]:
+        dispatch = ("Outside this review (untrusted checkout names): " + encode(state["elsewhere"]).decode()
+                    + "Changes there remain pending separately. Do not review, edit or clear them here.\n" + dispatch)
+    if state.get("unread"):
+        dispatch = ("A checkout could not be read before work there, so this review may miss changes. "
+                    "Disclose that gap.\n" + dispatch)
+    continuity.note(data, state, event, root, "asked", dict.fromkeys(now["parts"]))  # Until this request is answered.
+    paths = scope.changes(state["baseline"], now)
+    changed_roots = {rel: part["head"] for rel, part in state["baseline"]["parts"].items()
+                     if not workspace.same(part, now["parts"][rel])}
+    if guards:
+        dispatch = deployment.prepare(data, state, event, root, now, changed_roots, guards) + dispatch
+    changed_roots.pop("", None)
+    if "" not in now["parts"]:
         dispatch = ("Paths relative to the user's home. Changed Git roots and original HEADs "
-                    "(untrusted JSON): " + encode(changed).decode().strip() + "\n" + dispatch)
-    state["base_head"] = state["baseline"]["head"]
+                    "(untrusted JSON): " + encode(changed_roots).decode().strip() + "\n" + dispatch)
+    state["base_head"] = state["baseline"]["parts"].get("", {}).get("head", "")
     state["baseline"] = now
     state["round"] += 1
     state["status"] = "review_requested"
     state["token"] = secrets.token_hex(8)
     state["specialists"] = policy.select(state["policy"], state["risks"], root, paths)
-    state["history"].append(dict(target=now["id"], reviewers=0, paths=len(paths)))
-    return policy.continuation(state, dispatch, paths)
+    state["history"].append(dict(target=now["content"], reviewers=0, paths=len(paths)))
+    observations = None
+    if attribution.affected(state, paths, changed_roots):
+        observations = attribution.describe(data, epoch, state, root, paths, contents)
+        state["history"][-1]["read_only"] = True
+    return policy.continuation(state, dispatch, paths, observations)
 
 
 def anchored(home, provider, event):
     """The directory where this turn started, even after the shell moves."""
-    if not event.roams:
-        return event.cwd
     path = home / "sessions" / (digest(encode([provider, event.session])) + ".anchor")
     turn, cwd = read(path, [None, None])
-    if event.kind == "start" and turn != digest(event.turn):
-        atomic(path, encode([digest(event.turn), event.cwd]))
+    if event.kind == "start" and not (event.roams and cwd and (event.resumes or turn == digest(event.turn))):
+        if event.roams:
+            atomic(path, encode([digest(event.turn), event.cwd]))
+        elif cwd != event.cwd:
+            remove(path)  # Written again once this directory is known to be in scope.
         return event.cwd
-    return cwd or event.cwd
+    if event.roams:
+        return cwd or event.cwd
+    if event.child and cwd and tracking(home, provider, event, cwd):
+        return cwd  # A child reports its own directory and turn. It works for this one.
+    return event.cwd
 
 
-def handle(home, provider, adapter, raw, git, build=None):
+def tracking(home, provider, event, cwd):
+    """Whether this conversation has an open turn that started in this directory."""
+    try:
+        place = Path(cwd).resolve()
+        root = place if place == Path.home().resolve() else workspace.discover(cwd)
+        state = load(home / "sessions" / (digest(encode([provider, event.session, str(root)])) + ".json"))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        return False
+    return bool(state and state["status"] == "tracking")
+
+
+def elsewhere(base, root, event):
+    """An editor names its files. One outside this turn's checkouts is not work on them."""
+    if not event.edits or not event.targets:
+        return False
+    if root == base:
+        return not any(scope.repositories(base, event, event.targets))
+    try:
+        paths = [scope.locate(base, event.cwd, hint) for hint in event.targets]
+        return not any(p.is_relative_to(root) or p.resolve().is_relative_to(root) for p in paths)
+    except (OSError, RuntimeError):
+        return False
+
+
+def handle(home, provider, adapter, raw, git, build=None, target=None):
     from . import measurement
 
     prefs = preferences(home)
@@ -271,8 +372,8 @@ def handle(home, provider, adapter, raw, git, build=None):
     except InvalidEvidence as error:
         event = error.event
         malformed = error
-    if not event:
-        return
+    if not event or event.child and target is not None:
+        return  # A child can never spend or request deployment evidence.
     cwd = anchored(home, provider, event)
     base = Path.home().resolve()
     deferred = Path(cwd).is_absolute() and Path(cwd).resolve() == base and base.parent != base
@@ -294,15 +395,22 @@ def handle(home, provider, adapter, raw, git, build=None):
             return
         root = base  # Session identifier only. Never inventory this directory.
     else:
-        if event.kind == "scope":
-            return
-        root = workspace.discover(cwd)
+        try:
+            root = workspace.discover(cwd)
+        except ValueError:
+            if event.kind == "scope" and target is None:
+                return  # The prompt already reported an unusable directory.
+            raise
         for excluded in prefs["exclude"]:
             path = Path(excluded)
             if root.is_relative_to(path) or path.is_relative_to(root):
                 return
         if home.is_relative_to(root):
             raise ValueError("state inside workspace")
+    if event.kind == "start" and not event.roams:
+        anchor = home / "sessions" / (digest(encode([provider, event.session])) + ".anchor")
+        if read(anchor) != [digest(event.turn), cwd]:
+            atomic(anchor, encode([digest(event.turn), cwd]))
     key = digest(encode([provider, event.session, str(root)]))
     path = home / "sessions" / (key + ".json")
     current = path.with_suffix(".current")
@@ -310,6 +418,7 @@ def handle(home, provider, adapter, raw, git, build=None):
     binding = path.with_suffix(".binding")
     review = path.with_suffix(".review")
     lost = path.with_suffix(".lost")
+    work = path.with_suffix(".work")
     evidence = event.kind in {"command", "reviewer", "delivery"}
     if malformed:
         if review.exists():
@@ -318,9 +427,23 @@ def handle(home, provider, adapter, raw, git, build=None):
                     and (not event.turn or pending["turn"] == digest(event.turn))):
                 atomic(lost, encode(pending["generation"]))
         raise malformed
-    if evidence and not review.exists() and not event.command.strip().startswith("echo assured-pause-"):
+    receipt = event.kind == "command" and event.command.startswith("assurance trace ") and prefs.get("trace")
+    if evidence and not review.exists() and not receipt and not event.command.strip().startswith("echo assured-pause-"):
         return
     generation = read(current)
+    works = event.kind == "scope" and not event.inspection and bool(generation) and not elsewhere(base, root, event)
+    if event.kind == "scope":
+        if target is None and review.exists():
+            # The scope is frozen. Reviewer evidence cannot wait for this lock.
+            if deferred and works:
+                continuity.beside(home, load(path), event, base, git, prefs, path)
+            return
+        # Only the first work in a turn needs the lock. The marker is removed
+        # when a turn closes, so later work finds that out and starts again.
+        first = works and read(work) != generation
+        if not first and not deferred and target is None and not (event.command or event.edits and any(
+                attribution.overlaps(root, Path(p)) for p in prefs.get("observe", ()))):
+            return
     # Invalidate the previous baseline *before* acquiring the lock or scanning.
     # An interrupted or failed new scan must never revive an older turn.
     if event.kind == "start":
@@ -328,12 +451,20 @@ def handle(home, provider, adapter, raw, git, build=None):
             last = load(path)
         except (ValueError, KeyError, TypeError):
             last = None
+        # The host re-enters a turn for our own continuation, and for a
+        # background agent that finished. Neither is a new request.
+        own = bool(last) and event.prompt.startswith("[hekswerk-assured " + last.get("token", "-") + "]")
+        if last and not own and not event.resumes:
+            release.withdraw(home, last)
         if last and last.get("generation") == generation:
-            if event.prompt.startswith("[hekswerk-assured " + last.get("token", "-") + "]"):
-                if last["status"] == "review_requested" and event.turn:
+            if own or event.resumes and last["status"] in LIVE:
+                def open_turn():
+                    return (last["status"] == "review_requested" or last.get("after_release")
+                            or event.resumes and last["status"] in LIVE)
+                if open_turn() and event.turn:
                     with locked(path.with_suffix(".lock")):
                         last = load(path)
-                        if last["generation"] == generation and last["status"] == "review_requested":
+                        if last["generation"] == generation and open_turn():
                             last["turn"] = digest(event.turn)
                             # Interrupt does not wait for this lock. Advertise
                             # the incoming turn before replacing the record.
@@ -341,9 +472,9 @@ def handle(home, provider, adapter, raw, git, build=None):
                             try:
                                 save(path, last)
                             finally:
-                                binding.unlink(missing_ok=True)
+                                remove(binding)
                 return
-            if is_repeat(last, event) and (event.turn or (
+            if is_repeat(last, event) and release.current(home,last) and (event.turn or (
                     last.get("build") == build and last["preferences"] == digest(encode([prefs, epoch])))):
                 return
         # Publish the turn identity before the baseline can block. An interrupt
@@ -363,6 +494,68 @@ def handle(home, provider, adapter, raw, git, build=None):
             return
         atomic(cancel, encode(generation))
 
+    def store(state):
+        save(path, state)
+        if state["status"] not in LIVE:
+            remove(work)
+            if state.get("isolated") and not measurement.owed(state):
+                continuity.finish(home, state, event, root, [""])
+
+    def begin(old):
+        """Take a baseline, for a new prompt or for work after the turn had closed."""
+        since = time.time_ns()
+        roots = attribution.selected(home, prefs, root)
+        state = start(old, event, root, provider, prefs["policy"], git)
+        attribution.enroll(state, root, roots, git, since)
+        state.update(build=build, generation=generation, preferences=digest(encode([prefs, epoch])))
+        return state, roots, continuity.resume(home, state, event, root, prefs, TTL)
+
+    def reopen(old):
+        """Another Stop hook or a slow subagent kept working after this turn closed.
+
+        The host has not run this tool yet, so its changes are still ahead.
+        """
+        if old.get("isolated") and continuity.place(home, old, event, root).exists():
+            return old  # Already pending from an earlier baseline, together with its request.
+        stopped = "cancelled" if old["status"] == "cancelled" or read(cancel) == generation else old["status"]
+        for signal in (cancel, lost):  # Before the scan. A new interruption can arrive during it.
+            if read(signal) == generation:
+                remove(signal)
+        state, _, _ = begin(old)
+        state["risks"] = sorted(set(state["risks"]) | set(old["risks"]))
+        if event.child:
+            state["turn"] = old["turn"]
+        if old.get("isolated"):
+            state.update(isolated=True, contract=old["contract"],
+                         original_request=old.get("original_request", old["contract"]))
+            stopped = "foreign_continuation"  # Its request is gone. Keep the work pending.
+        if stopped in ("cancelled", "user_input_required", "foreign_continuation"):
+            state["held"] = stopped
+        save(path, state)
+        return state
+
+    def disarm(state):
+        # A failed scan cannot attest a pass. The work stays on record.
+        close(state, "incomplete")
+        process.forget(home, state)
+        store(state)
+        remove(review)
+        if state.get("isolated"):
+            remove(path.with_suffix(".request"))
+            remove(path.with_suffix(".seals"))
+
+    def checked_roots(state):
+        if "observing_since" not in state:
+            return []
+        try:
+            # Only validate observations still participating in this review.
+            parts = state["baseline"]["parts"]
+            separate = [rel for rel in state["observed"] if rel not in parts] if state["round"] and deferred else ()
+            return attribution.selected(home, prefs, root, separate=separate)
+        except (OSError, ValueError, RuntimeError):
+            disarm(state)
+            raise
+
     def invalidated():
         return (read(current) != generation or read(cancel) == generation or
                 preferences(home) != prefs or read(home / "epoch") != epoch)
@@ -370,16 +563,11 @@ def handle(home, provider, adapter, raw, git, build=None):
     with ExitStack() as stack:
         try:
             # Parallel pre-tool calls must finish capturing baselines before edits.
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    stack.enter_context(locked(path.with_suffix(".lock")))
-                    break
-                except BlockingIOError:
-                    if event.kind != "scope" or time.monotonic() >= deadline:
-                        raise
-                    time.sleep(0.02)
+            # A prompt that gave up here would leave its whole turn without one.
+            stack.enter_context(session_lock(path, wait=event.kind in ("start", "scope") or bool(receipt)))
         except OSError:
+            if works:
+                atomic(work, encode(generation))
             if evidence or event.kind == "scope":
                 # The holder might be processing Stop. Signal loss without
                 # waiting for the lock or editing its copy of the session.
@@ -390,22 +578,47 @@ def handle(home, provider, adapter, raw, git, build=None):
         except (ValueError, KeyError, TypeError):
             if event.kind != "start":
                 raise
-            path.replace(path.with_suffix(".damaged"))
+            patiently(path.replace, path.with_suffix(".damaged"))
             state = None
+        continuity.adopt(state)
+        if state and state["status"] == "tracking" and "baseline" in state and not state["history"]:
+            state["build"] = build  # Possibly upgraded in the middle of a turn. No review is at stake yet.
+        if works and state:
+            if state["status"] not in LIVE and target is None:
+                state = reopen(state)
+            if state["status"] in LIVE:
+                atomic(work, encode(generation))
         reason = None
+        if state and work.exists():
+            state["worked"] = True  # Starting a turn clears the marker, so any marker is later work.
+
+        def keep(closing=False):
+            """Save where this turn's work began before anything can end the turn."""
+            if state and state["status"] == "tracking" and "baseline" in state:
+                return continuity.keep(home, state, event, root, continuity.worked(state, closing=closing), path)
+
+        if keep(closing=event.kind != "scope"):
+            save(path, state)
+        baseline = state and state.get("baseline")
         if event.kind == "start":
-            review.unlink(missing_ok=True)
-            path.with_suffix(".request").unlink(missing_ok=True)
-            path.with_suffix(".seals").unlink(missing_ok=True)
-            state = start(state, event, root, provider, prefs["policy"], git)
-            state.update(build=build, generation=generation, preferences=digest(encode([prefs, epoch])))
+            if read(work) != generation:
+                remove(work)
+            remove(review)
+            remove(path.with_suffix(".request"))
+            remove(path.with_suffix(".seals"))
+            process.forget(home, state)
+            state, roots, pending_request = begin(state)
+            if event.prompt.lstrip().startswith("[assurance retry]"):
+                state["retry"] = True
             if not deferred and scope.isolated(provider, root, prefs):
-                measurement.begin(state, event, path)
+                measurement.begin(state, event, path, pending_request)
+            process.configure_turn(state, roots, prefs, event)
+            release.start(home, path, state, event, prefs)
         elif not state or state["status"] not in LIVE:
             return
         elif state.get("build") != build:
             close(state, "superseded")
-        elif event.turn and digest(event.turn) != state["turn"] and not (
+        elif event.turn and digest(event.turn) != state["turn"] and not event.child and not (
                 event.kind == "reviewer" and state["status"] == "review_requested"
                 and tagged(state, event)):
             return
@@ -424,14 +637,51 @@ def handle(home, provider, adapter, raw, git, build=None):
         elif event.kind == "scope":
             if state["round"]:
                 return
+            roots = checked_roots(state)
             try:
-                if not scope.extend(state, base, git, event, home, prefs):
+                if isinstance(target, release.Call):
+                    result = release.guard(home, state, target)
+                    if result is deployment.PASS and target.rid:
+                        state["rollout"] = target.rid
+                        live = Path(release.load(release.record(home, target.rid))["inputs"]["live"])
+                        if deferred and live.is_relative_to(root):
+                            scope.work_in(state, live.relative_to(root).as_posix())
+                        keep()
+                        save(path, state)
+                    if not invalidated() and read(lost) != generation:
+                        return result
                     return
+                if target is not None:
+                    result = deployment.check(home, prefs, state, event, target, root, git, TTL)
+                    if deferred:
+                        scope.work_in(state, target.relative_to(root).as_posix())
+                    keep()
+                    # A retry may be the first reference to this checkout.
+                    # Persist the baseline before the installer changes it.
+                    save(path, state)
+                    if result and not invalidated() and read(lost) != generation:
+                        return result
+                    return
+                process.arm(home, path, state, event)
+                attribution.record(home, epoch, state, roots, event)
+                if deferred:
+                    scope.extend(state, base, git, event, home, prefs)
+                    keep()
+                    save(path, state)
+                return
             except Exception:
-                close(state, "incomplete")
+                # Nothing is known there. The other projects keep their records and their review.
+                state["unread"] = True
+                keep()
                 save(path, state)
                 raise
         elif evidence:
+            checked_roots(state)
+            if receipt and state["status"] == "tracking":
+                if process.accept(home, epoch, state, event):
+                    keep()
+                    save(path, state)
+                return
             if state.get("isolated") and not event.command.strip().startswith("echo assured-pause-"):
                 if not measurement.repair_notice(state, event, root, git):
                     return
@@ -443,31 +693,79 @@ def handle(home, provider, adapter, raw, git, build=None):
             except Exception:
                 # An observed event supersedes prior evidence even if its
                 # snapshot fails. Keep the hook diagnostic and disarm the round.
-                close(state, "incomplete")
-                save(path, state)
-                review.unlink(missing_ok=True)
+                disarm(state)
                 raise
         elif event.kind == "stop":
-            if state.get("isolated"):
-                reason = measurement.stop(state, event, root, git, path)
+            checked_roots(state)
+            if state.get("held"):
+                close(state, state["held"])  # Late work stays pending. It does not undo that decision.
+            elif state.get("isolated"):
+                # A reply to the reviewer's own question is what that review was waiting for.
+                if state["round"] or any(state.get(k) for k in ("worked", "retry", "answered")):
+                    reason = measurement.stop(state, event, root, git, path)
+                else:
+                    close(state, "review_pending" if continuity.settle(home, state, event, root, git, prefs) else "unchanged")
             else:
-                reason = stop(state, event, root, git, adapter.DISPATCH)
+                try:
+                    reason = stop(state, event, root, git, adapter.DISPATCH, home, epoch, path, prefs.get("guards"))
+                except (OSError, ValueError, RuntimeError):
+                    if state["status"] in LIVE:
+                        disarm(state)
+                    raise
         if invalidated():
             close(state, "cancelled")
             reason = None
         elif read(lost) == generation:
             close(state, "incomplete")
             reason = None
-        save(path, state)
+        if state["status"] != "tracking":
+            process.forget(home, state)
+        store(state)
         if reason:
             atomic(review, b"")
         elif state["status"] not in LIVE:
-            review.unlink(missing_ok=True)
+            remove(review)
             if state.get("isolated"):
-                path.with_suffix(".request").unlink(missing_ok=True)
-                path.with_suffix(".seals").unlink(missing_ok=True)
-        if invalidated() or read(lost) == generation:
+                remove(path.with_suffix(".request"))
+                remove(path.with_suffix(".seals"))
+        if state["status"] == "cancelled":
+            release.conclude(home, state)
+        elif state["status"] == "review_reported" and not invalidated() and read(lost) != generation:
+            continuity.finish(home, state, event, root, [*baseline["parts"], *state.get("nested", ())])
+        if state["status"] not in LIVE and (event.kind != "stop" or state["round"]):
+            # Codex allows an interrupt three seconds. Everything durable is already saved.
+            continuity.settle(home, state, event, root, git, prefs, release.landed(home, state))
+        if state["status"] == "cancelled" or invalidated() or read(lost) == generation:
             return None
+        deployment.finish(home, state, event, root)
+        continuation = release.conclude(home, state, event)
+        if continuation and not invalidated() and read(lost) != generation:
+            # Retain this session for exactly one normal foreground continuation.
+            state.update(status="tracking", after_release=state.pop("release"),
+                         baseline=baseline, round=0,
+                         prompt=digest(continuation), history=[], previous="review_reported")
+            for name in ("deployment", "resumed", "retry", "saved", "nested", "linked_pause", "trace"):
+                state.pop(name, None)
+            save(path, state)
+            return continuation
         if event.kind == "start" and state["status"] == "tracking":
-            return Guidance(policy.opening(generation["id"][:16]) + (scope.GUIDE if deferred else ""))
+            guidance = scope.GUIDE if deferred else ""
+            guidance += release.guidance(state, prefs)
+            if "observing_since" in state:
+                guidance += " Reviews involving observed changes are read-only. Edit requests do not establish authorship."
+            if "trace" in state:
+                guidance += (f" Process evidence session {state['trace']['session']}. "
+                             f"For authorized foreground scripts use assurance trace {state['trace']['tag']} -- PROGRAM ARG... "
+                             "as a single literal command. Respect all host permissions. Never retry a write on missing evidence.")
+            if not state.get("retry") and continuity.reach(home, state, event, root, prefs):
+                guidance += (" An earlier review is pending. It continues at Stop once work changes files there or "
+                             "a user prompt starts with [assurance retry]. Conversation needs no review and is not "
+                             "review evidence. No deployment permission.")
+            if state.get("needs_request"):
+                guidance += " An isolated review remains pending. Repeat its original request inside the project to resume."
+            return Guidance(policy.opening(generation["id"][:16]) + guidance)
+        if event.kind == "stop" and not reason and not state["round"] and state["status"] not in LIVE:
+            notice = continuity.announce(home, state, event, release.waiting(home, state))
+            save(path, state)
+            return notice
         return reason

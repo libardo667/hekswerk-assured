@@ -36,7 +36,7 @@ def discover(cwd):
 def git(root, executable, *args, read_excludes=False):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1",
-               GIT_CONFIG_NOSYSTEM="1", GIT_PAGER="")
+               GIT_CONFIG_NOSYSTEM="1", GIT_NO_REPLACE_OBJECTS="1", GIT_PAGER="")
     if not read_excludes:
         env["GIT_CONFIG_GLOBAL"] = os.devnull
     command = [executable, "--no-pager",
@@ -144,12 +144,13 @@ def content(path, size, *, fingerprint=None):
         return fingerprint.hexdigest()
 
 
-def snapshot(root, executable):
+def snapshot(root, executable, *, contents=None):
     start = time.monotonic()
     files, head = inventory(root, executable, start + 10)
     if len(files) > MAX_FILES:
         raise ValueError("file limit")
     remaining = MAX_BYTES
+    plain = {}
     for name, staged in files.items():
         path = safe(root, name)
         try:
@@ -166,13 +167,25 @@ def snapshot(root, executable):
                 data = content(path, info.st_size + 1, fingerprint=hashlib.sha256())
                 if path.lstat().st_mtime_ns != info.st_mtime_ns:
                     raise ValueError("file changed while reading")
+                if contents is not None:
+                    contents[digest(str(path))] = data
                 value = str(info.st_mode & 0o111) + data
             else:
                 value = "special"
         files[name] = digest(staged + "|" + value)
+        if value == "special" and not has_git(path):
+            value += staged  # A submodule that is not checked out. Its revision is all there is.
+        if value != "deleted":
+            plain[name.rstrip("/")] = value
         if time.monotonic() - start > 12:
             raise ValueError("snapshot time limit")
-    return {"files": files, "head": head, "id": digest(encode([head, files]))}
+    # The id also covers the index and revision. The content is only what the files say.
+    return {"files": files, "head": head, "id": digest(encode([head, files])), "content": digest(encode(plain))}
+
+
+def same(before, after):
+    """Whether the files read the same. Staging or committing them changes nothing to review."""
+    return before["id"] == after["id"] or before.get("content") == after["content"]
 
 
 def changes(before, after):

@@ -1,4 +1,4 @@
-# Isolated review in 0.2.2
+# Isolated review
 
 A second agent can make the same mistake as the first. Even a check that
 distinguishes two implementations might count the wrong thing. This path
@@ -68,7 +68,10 @@ A changed turn asks the implementing agent to run the installed foreground
 models nor project code. Host approval and cancellation still apply. The
 parent can ignore the request. Its reported observations and legacy success
 markers cannot satisfy this protocol. A mismatch calls for investigation.
-Only repair independently confirmed, authorized defects. The parent signals
+When a change touches an [observed checkout](attribution.md) inside this
+project, the isolated review stays read-only. Report discrepancies and leave
+the affected files alone. In other reviews, only repair independently
+confirmed, authorized defects. The parent signals
 a completed repair with the exact command in the continuation. A matching
 tool event binds the next review to that snapshot. Rechecks use the original
 sealed predictions, with a new check and alternative. The policy round cap
@@ -158,6 +161,16 @@ include inputs and results and may be retained by the calling host.
 Standalone audit records use the private measurements directory. Hook
 records use sessions. The isolated hook keeps the original request in a
 private .request file while pending and can store .seals for rechecks.
+After a pause, the original request can remain pending for a fresh read-only
+measurement in the same conversation and workspace. An ordinary pause
+keeps the original request alone. If the measurement itself returned
+`needs_decision`, the next reply is appended as a separate user follow-up
+to the original for the new interpretation. Give a self-contained answer.
+The combined text is subject to the same disclosure, retention and size
+limits. Old tickets and seals cannot be reused. Pending
+request reuse ends after 24 hours from the original start or a preference
+change. Repeat the original request inside the project if the hook asks.
+An outstanding baseline alone cannot authorize a model call.
 Normal closure removes both. A crash may leave them until the next start
 for that session, a preference change, uninstall, rollback, or opportunistic
 cleanup on a subsequent isolated start after 24 hours. There is no timed
