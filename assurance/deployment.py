@@ -6,7 +6,7 @@ import time
 
 from . import artifact, attribution, continuity, release, scope, workspace
 from .events import command_directory
-from .storage import atomic, digest, encode, read
+from .storage import atomic, digest, encode, read, remove
 
 PASS = object()  # The host still applies its own permission checks.
 REQUESTED = object()  # A review request has been saved on the active turn.
@@ -387,7 +387,7 @@ def prepare(data, state, event, root, now, changed, rules):
         if (str(repo) not in rules or rules[str(repo)].get("profile")
                 or (rel not in requested and rel not in changed)):
             continue
-        receipt(data, state, event, repo).unlink(missing_ok=True)
+        remove(receipt(data, state, event, repo))
         requested[rel] = part["id"]
     if not requested:
         return ""

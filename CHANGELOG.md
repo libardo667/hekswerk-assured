@@ -4,6 +4,8 @@
 
 - Recognize a taken lock on Windows. Hooks now wait for each other there, and
   `assurance deployment status` works during a rollout.
+- Wait briefly on Windows when another hook is reading a record that must be
+  replaced or deleted. A new prompt could lose its baseline before.
 - Accept a quoted path with backslashes in `cd PATH && COMMAND`, so a
   configured deployment from another folder can request its review on Windows.
 - Run the hosted tests in three parts on each system.

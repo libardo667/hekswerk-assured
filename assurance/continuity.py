@@ -6,7 +6,7 @@ import time
 
 from . import scope, workspace
 from .events import Notice
-from .storage import atomic, digest, encode, locked, read
+from .storage import atomic, digest, encode, locked, read, remove
 
 
 def identity(root):
@@ -145,7 +145,7 @@ def reserve(home, state, event, root, baseline, session_path=None):
                     atomic(private_request(home, row["id"]), encode(dict(text=data["text"], created=created)))
             write(path, row)
             if old and old["isolated"]:
-                private_request(home, old["id"]).unlink(missing_ok=True)
+                remove(private_request(home, old["id"]))
             saved.append((path, row, repo))
     return saved
 
@@ -339,8 +339,8 @@ def retire(path, token):
         row = load(path)
         if row and row["id"] == token:
             if row["isolated"]:
-                private_request(path.parents[2], token).unlink(missing_ok=True)
-            path.unlink()
+                remove(private_request(path.parents[2], token))
+            remove(path)
             return True
     return False
 

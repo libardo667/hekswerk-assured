@@ -2,6 +2,7 @@
 from pathlib import Path
 import shlex
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -20,6 +21,33 @@ class Locks(unittest.TestCase):
                 self.fail("both held the lock")
             with locked(path):
                 pass
+
+
+class Records(unittest.TestCase):
+    def test_a_reader_never_makes_a_writer_fail(self):
+        """Hooks of one session overlap. On Windows an open file cannot be replaced or deleted."""
+        from assurance.storage import atomic, encode, read, remove
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "record"
+            program = ("import sys, time\nfrom pathlib import Path\nsys.path.insert(0, sys.argv[2])\n"
+                       "from assurance.storage import read\nend = time.monotonic() + 2\n"
+                       "print('ready', flush=True)\n"
+                       "while time.monotonic() < end: assert read(Path(sys.argv[1]), 0) in range(10**6)\n")
+            root = str(Path(__file__).resolve().parents[1])
+            readers = [subprocess.Popen([sys.executable, "-B", "-c", program, str(path), root],
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for _ in range(2)]
+            for reader in readers:
+                reader.stdout.readline()
+            count = 0
+            while any(reader.poll() is None for reader in readers):
+                count += 1
+                atomic(path, encode(count))
+                self.assertEqual(read(path), count)
+                if count % 5 == 0:
+                    remove(path)
+            for reader in readers:
+                self.assertEqual((reader.communicate()[1], reader.returncode), ("", 0))
+            self.assertGreater(count, 5)
 
 
 class Parts(unittest.TestCase):

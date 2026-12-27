@@ -213,8 +213,9 @@ class Activity(unittest.TestCase):
                         before = read(path.with_suffix(".current"))
                         threads.append(threading.Thread(target=self.start, args=(p,), kwargs=dict(turn="new")))
                         threads[0].start()
-                        while read(path.with_suffix(".current")) == before:
+                        while threads[0].is_alive() and read(path.with_suffix(".current")) == before:
                             pass
+                        self.assertNotEqual(read(path.with_suffix(".current")), before)
 
                 with self.during_snapshot(self.peer, interrupt):
                     self.bash(p, "make -C peer", turn=end, child=True)

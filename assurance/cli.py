@@ -12,7 +12,7 @@ from . import installation as install
 from . import attribution, continuity, deployment, lifecycle, process, release
 from . import measurement
 from .policy import ROUNDS
-from .storage import atomic, data_home, encode, locked, preferences, read
+from .storage import atomic, data_home, encode, locked, preferences, read, remove
 
 VERSION = "0.3.0.dev13"
 
@@ -326,11 +326,11 @@ def main():
                 with attribution.journal_lock(home):
                     atomic(home / "epoch", encode(secrets.token_hex(16)))
                     atomic(home / "preferences.json", encode(prefs))
-                    (home / attribution.JOURNAL).unlink(missing_ok=True)
+                    remove(home / attribution.JOURNAL)
                 measurement.purge(home)
                 for path in (home / "sessions").glob("*.trace"):
                     if process.TAG.fullmatch(path.stem):
-                        path.unlink(missing_ok=True)
+                        remove(path)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, OverflowError) as error:
         if action in {"measure", "blind"}:
             message = str(error) if type(error) is ValueError else type(error).__name__

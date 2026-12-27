@@ -11,7 +11,7 @@ import sys
 import time
 
 from . import artifact, attribution, continuity, installation, workspace
-from .storage import atomic, digest, encode, locked, preferences, read
+from .storage import atomic, digest, encode, locked, patiently, preferences, read, remove
 
 VALID = 24 * 3600
 WINDOW = 300
@@ -103,7 +103,7 @@ def start(data, path, state, event, prefs):
         return
     owner = digest(encode([state["provider"],event.session]))[:32]
     handle = owner + state["generation"]["id"]
-    armed(record(data, handle)).unlink(missing_ok=True)
+    remove(armed(record(data, handle)))
     atomic(record(data, handle).with_suffix(".turn"), encode([path.stem, handle]))
     if not state.get("isolated"):
         state["release_handle"] = handle
@@ -364,7 +364,7 @@ def conclude(data, state, event=None):
     if not handle or state["status"] in ("tracking","review_requested"):
         return
     path = record(data, handle)
-    armed(path).unlink(missing_ok=True)  # A closed turn cannot launch anything.
+    remove(armed(path))  # A closed turn cannot launch anything.
     with locked(path.with_suffix(".lock")):
         row = load(path)
         if not row or row["status"] in ACTIVE or row["status"] not in PENDING | {"ready"}:
@@ -456,20 +456,20 @@ def armed(path):
 def withdraw(data, state):
     """Any new message from the user may be a change of mind, also in the middle of a turn."""
     if handle := state.get("release_handle"):
-        armed(record(data, handle)).unlink(missing_ok=True)
+        remove(armed(record(data, handle)))
 
 
 def spend(path, rid):
     """Consume the request before anything can make this attempt fail."""
     spent = path.with_suffix(".spent-" + secrets.token_hex(8))
     try:
-        os.replace(armed(path), spent)
+        patiently(os.replace, armed(path), spent)
     except FileNotFoundError:
         raise ValueError("missing or expired native rollout request") from None
     try:
         saved, handle, at = read(spent)
     finally:
-        spent.unlink()
+        remove(spent)
     if saved != rid or not 0 <= time.time()-at < WINDOW:
         raise ValueError("missing or expired native rollout request")
     return handle
@@ -569,7 +569,7 @@ def settle(data, path, row, status, reason=""):
     if read(claim) != row["id"]:
         raise ValueError("reconcile rollout ownership before proceeding")
     save(path,row,status,reason)
-    claim.unlink()
+    remove(claim)
 
 
 def require_launcher(path):

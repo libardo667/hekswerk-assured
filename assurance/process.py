@@ -10,7 +10,7 @@ import threading
 import time
 
 from . import attribution, scope
-from .storage import atomic, digest, encode, preferences, read, session_lock
+from .storage import atomic, digest, encode, preferences, read, remove, session_lock
 
 TRACER = Path("/usr/bin/strace")
 TAG = re.compile(r"[0-9a-f]{24}")
@@ -81,7 +81,7 @@ def file(home, tag):
 
 def forget(home, state):
     if state and "trace" in state:
-        file(home, state["trace"]["tag"]).unlink(missing_ok=True)
+        remove(file(home, state["trace"]["tag"]))
 
 
 def signature(cwd, argv):

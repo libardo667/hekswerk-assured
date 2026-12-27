@@ -8,7 +8,7 @@ from pathlib import Path
 from . import evidence as checks, policy, workspace
 from . import attribution, continuity, deployment, process, release, scope
 from .events import Guidance, InvalidEvidence
-from .storage import atomic, digest, encode, locked, preferences, read, session_lock
+from .storage import atomic, digest, encode, locked, patiently, preferences, read, remove, session_lock
 
 LIVE = {"tracking", "review_requested"}
 TTL = 24 * 3600
@@ -343,7 +343,7 @@ def anchored(home, provider, event):
         if event.roams:
             atomic(path, encode([digest(event.turn), event.cwd]))
         elif cwd != event.cwd:
-            path.unlink(missing_ok=True)  # Written again once this directory is known to be in scope.
+            remove(path)  # Written again once this directory is known to be in scope.
         return event.cwd
     if event.roams:
         return cwd or event.cwd
@@ -486,7 +486,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
                             try:
                                 save(path, last)
                             finally:
-                                binding.unlink(missing_ok=True)
+                                remove(binding)
                 return
             if is_repeat(last, event) and release.current(home,last) and (event.turn or (
                     last.get("build") == build and last["preferences"] == digest(encode([prefs, epoch])))):
@@ -511,7 +511,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
     def store(state):
         save(path, state)
         if state["status"] not in LIVE:
-            work.unlink(missing_ok=True)
+            remove(work)
 
     def begin(old):
         """Take a baseline, for a new prompt or for work after the turn had closed."""
@@ -534,7 +534,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         stopped = "cancelled" if old["status"] == "cancelled" or read(cancel) == generation else old["status"]
         for signal in (cancel, lost):  # Before the scan. A new interruption can arrive during it.
             if read(signal) == generation:
-                signal.unlink(missing_ok=True)
+                remove(signal)
         state, _, _ = begin(old)
         state["risks"] = sorted(set(state["risks"]) | set(old["risks"]))
         if event.child:
@@ -555,10 +555,10 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         close(state, "incomplete")
         process.forget(home, state)
         store(state)
-        review.unlink(missing_ok=True)
+        remove(review)
         if state.get("isolated"):
-            path.with_suffix(".request").unlink(missing_ok=True)
-            path.with_suffix(".seals").unlink(missing_ok=True)
+            remove(path.with_suffix(".request"))
+            remove(path.with_suffix(".seals"))
         else:
             continuity.suspend(home, state, event, root, original, path, renew=False)
 
@@ -595,7 +595,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         except (ValueError, KeyError, TypeError):
             if event.kind != "start":
                 raise
-            path.replace(path.with_suffix(".damaged"))
+            patiently(path.replace, path.with_suffix(".damaged"))
             state = None
         if works and state:
             if state["status"] not in LIVE and target is None:
@@ -630,10 +630,10 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
                     and "inflight" not in state):
                 continuity.reserve(home, state, event, root, continuity.restore(baseline, origin))
             if read(work) != generation:
-                work.unlink(missing_ok=True)
-            review.unlink(missing_ok=True)
-            path.with_suffix(".request").unlink(missing_ok=True)
-            path.with_suffix(".seals").unlink(missing_ok=True)
+                remove(work)
+            remove(review)
+            remove(path.with_suffix(".request"))
+            remove(path.with_suffix(".seals"))
             process.forget(home, state)
             state, roots, pending_request = begin(state)
             if event.prompt.lstrip().startswith("[assurance retry]"):
@@ -766,10 +766,10 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         if reason:
             atomic(review, b"")
         elif state["status"] not in LIVE:
-            review.unlink(missing_ok=True)
+            remove(review)
             if state.get("isolated"):
-                path.with_suffix(".request").unlink(missing_ok=True)
-                path.with_suffix(".seals").unlink(missing_ok=True)
+                remove(path.with_suffix(".request"))
+                remove(path.with_suffix(".seals"))
         if state["status"] == "cancelled":
             release.conclude(home, state)
             # Codex allows an interrupt three seconds. Everything durable is already saved.

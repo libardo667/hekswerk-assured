@@ -10,7 +10,7 @@ import sys
 import time
 
 from . import attribution, blind, box, continuity, installation, lifecycle, policy, reviewer, scope, workspace
-from .storage import atomic, digest, encode, locked, preferences, read
+from .storage import atomic, digest, encode, locked, preferences, read, remove
 
 
 def purge(home, *, expired_only=False):
@@ -21,7 +21,7 @@ def purge(home, *, expired_only=False):
                 continue
             try:
                 if not expired_only or time.time() - path.stat().st_mtime > lifecycle.TTL:
-                    path.unlink(missing_ok=True)
+                    remove(path)
             except FileNotFoundError:
                 pass
 
