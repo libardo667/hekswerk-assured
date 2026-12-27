@@ -21,8 +21,8 @@ and some of what they introduced was replaced before this release.
 - Fix hooks on Windows that failed when another hook held a lock or was
   reading the same record.
 - Keep a review open when a background reviewer in Claude Code hands back its
-  report as an agent message. Assured took that for a new request, dropped the
-  round and asked again.
+  report as an agent message. 0.2.2 took that for a new request and lost the
+  review's result. Development builds then asked for the same review again.
 - Identify a project by its path alone. Development builds stopped reviewing
   after `git init` during a turn or when a worktree was recreated.
 

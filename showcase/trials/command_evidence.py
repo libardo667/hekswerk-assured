@@ -12,7 +12,7 @@ if actual != expected:
     raise ValueError(f'Use the frozen 0.3.0 build. Expected {expected}, got {actual}')
 print('Verified 0.3.0 SHA-256', actual)
 sys.path.insert(0, str(archive))
-from assurance import continuity, lifecycle
+from assurance import lifecycle
 from assurance.events import Event
 
 
@@ -22,7 +22,6 @@ def trial(root, provider, mode):
 
     state = lifecycle.start(None, event('start'), root, provider, 'standard', None)
     state['worked'] = True  # A tool call this turn, as the pre-tool hook records it.
-    continuity.remember_roots(state, root)
     (root / 'app.txt').write_text('change')
     if not lifecycle.stop(state, event('stop'), root, None, 'test', root, None, None):
         raise ValueError('No initial request')
