@@ -15,7 +15,7 @@ and some of what they introduced was replaced before this release.
   that cannot be read no longer affects the review of another, also when one
   command names both.
 - Save work in another project as pending when it happens during an open
-  review. 0.2.2 lost it.
+  review. What the reviewer runs in a shell does not count as such work.
 - Request a review once for the same files. After a failed or postponed review
   the work stays pending, and the agent is sent back only when files change or
   you ask with `[assurance retry]`. Staging or committing reviewed files is
@@ -26,6 +26,9 @@ and some of what they introduced was replaced before this release.
   [review a complete rollout](docs/rollouts.md) between two linked worktrees.
 - Fix hooks on Windows that failed when another hook held a lock or was
   reading the same record.
+- Claude Code on Windows: count work done with its PowerShell tool, and start
+  the hooks when the installation path has no spaces. Git Bash dropped the
+  backslashes from that path before, so they never ran.
 - Keep a review open when a background reviewer in Claude Code hands back its
   report as an agent message. 0.2.2 took that for a new request and lost the
   review's result. Development builds then asked for the same review again.
@@ -55,6 +58,11 @@ Known limits
   as an error and not reviewed.
 - The record of a deleted worktree stays in `assurance status` until you
   dismiss it. It continues if the worktree comes back.
+- If a Codex or Antigravity subagent reports another project as its own
+  directory during an open review, its work there is not saved.
+- If you have no Git Bash on Windows, Claude Code runs hooks in PowerShell. They
+  do not start there if the path to Python contains a space.
+- The deployment guard does not check commands from the PowerShell tool.
 - In a checkout that is too large to read, every command repeats the scan and its error.
 - The rollout check cannot see files Git ignores. It refuses checkouts whose
   line endings Git converts.

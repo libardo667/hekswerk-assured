@@ -12,6 +12,7 @@ AGENT = f"agents/{ROLE}.md"
 HOOKS = "settings.json"  # shared with every other personal setting
 CLIENT = "Claude Code"
 EXECUTABLE = "claude"
+SHELLS = ("Bash", "PowerShell")  # Windows uses PowerShell first when both exist
 EVENTS = ("UserPromptSubmit", "Stop", "StopFailure", "SubagentStop", "PreToolUse", "PostToolUse", "PostToolUseFailure")
 TRUST = ("Start a new Claude Code session, inspect /hooks for all seven assurance commands "
          "and check that /agents lists hekswerk_reviewer. For automatic delegation, give the "
@@ -42,19 +43,22 @@ def agent(brief: str) -> str:
     return """---
 name: hekswerk_reviewer
 description: Cold engineering review only when requested by a hekswerk-assured continuation.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash""" + (", PowerShell" if os.name == "nt" else "") + """
 ---
-""" + brief + "\nUse Bash only for commands that leave the workspace unchanged.\n"
+""" + brief + "\nUse the shell only for commands that leave the workspace unchanged.\n"
 
 
 def registration(command: str) -> dict:
+    if os.name == "nt":
+        # Claude Code runs hooks in Git Bash, which drops unquoted backslashes.
+        command = command.replace("\\", "/")
     hooks = {}
     for name in EVENTS:
         group = {"hooks": [{"type": "command", "command": command, "timeout": 30}]}
         if name == "PreToolUse":
-            group["matcher"] = "^(Bash|Edit|Write|NotebookEdit|MultiEdit)$"
+            group["matcher"] = "^(Bash|PowerShell|Edit|Write|NotebookEdit|MultiEdit)$"
         if name.startswith("PostToolUse"):
-            group["matcher"] = "Bash"
+            group["matcher"] = "^(Bash|PowerShell)$"
         hooks[name] = [group]
     return {"hooks": hooks}
 
@@ -86,7 +90,7 @@ def normalize(raw: dict) -> Event | None:
         tool, params = raw.get("tool_name"), raw.get("tool_input")
         cmd = launch_command(tool, params)
         return Event("scope", **args, targets=scope.targets(tool, params),
-                     inspection=scope.inspection(tool, params),
+                     inspection=scope.inspection(tool, params, raw.get("agent_id") and raw.get("agent_type") == ROLE),
                      edits=attribution.intents(tool, params), command=cmd, child=bool(raw.get("agent_id")),
                      tool_cwd=command_directory(raw, params) if cmd else "")
     if name == "UserPromptSubmit":
@@ -113,7 +117,7 @@ def normalize(raw: dict) -> Event | None:
     if name == "PostToolUseFailure" and raw.get("is_interrupt") is True:
         return Event("cancel", **args, signal="interrupt")
     try:
-        if _string(raw, "tool_name") != "Bash":
+        if _string(raw, "tool_name") not in SHELLS:
             return None
         params = raw.get("tool_input")
         if not isinstance(params, dict):

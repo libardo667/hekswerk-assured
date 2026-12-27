@@ -59,6 +59,32 @@ class ClaudeAdapter(unittest.TestCase):
         self.assertIsNone(claude.normalize(envelope("PostToolUse", tool_name="Edit", tool_input={})))
         self.assertIsNone(claude.normalize(bash(tool_response=result("ok"), agent_id="child")))
 
+    def test_powershell_is_a_shell_too(self):
+        """Windows sends most commands there. Missing them would lose the work and the evidence."""
+        groups = claude.registration("x")["hooks"]
+        for tool in ("Bash", "PowerShell"):
+            for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+                self.assertRegex(tool, groups[event][0]["matcher"])
+        raw = envelope("PostToolUse", tool_name="PowerShell", tool_input={"command": "echo done"},
+                       tool_response=result("done"))
+        self.assertEqual(claude.normalize(raw).output, "done")
+
+        def before(command, **who):
+            return claude.normalize(envelope("PreToolUse", tool_name="PowerShell",
+                                             tool_input={"command": command}, **who))
+        for command in ("git status; git log -3", "Get-ChildItem src", r"get-content C:\work\a.txt", "ls | Select-String x"):
+            self.assertTrue(before(command).inspection, command)
+        for command in ("Set-Content a.txt b", "git status; Remove-Item a.txt", r'cat "a\"; Remove-Item b; "c\"',
+                        "ls | Select-String { Remove-Item a }", 'echo "a\u201c; Remove-Item b; echo \u201cb"', "echo a > b.txt",
+                        "echo $(Remove-Item a)", "echo `$a"):
+            self.assertFalse(before(command).inspection, command)
+        self.assertIn(r"C:\work\peer", before(r"Set-Location C:\work\peer; make").targets)
+        self.assertIn("peer", before("Set-Location peer; make").targets)
+        reviewer = dict(agent_id="r", agent_type=claude.ROLE)
+        self.assertTrue(before("make check", **reviewer).inspection)
+        self.assertFalse(before("make check", agent_id="r", agent_type="general-purpose").inspection)
+        self.assertFalse(before("make check", agent_type=claude.ROLE).inspection)  # The user's own --agent session.
+
     def test_ends_of_turn(self):
         def stop(tasks):
             return claude.normalize(envelope("Stop", stop_hook_active=False, background_tasks=tasks)).kind

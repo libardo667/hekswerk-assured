@@ -43,6 +43,24 @@ class Installed(unittest.TestCase):
             stub.chmod(0o700)
         self.env["PATH"] = str(tools) + os.pathsep + self.env.get("PATH", "")
 
+    def test_hooks_start_from_a_folder_without_spaces(self):
+        """Without quotes around the path, Git Bash used to drop the backslashes of a Windows path."""
+        tmp = tempfile.TemporaryDirectory(prefix="plain")
+        self.addCleanup(tmp.cleanup)
+        plain = Path(tmp.name).resolve()
+        self.temp, self.cwd = plain, plain / "project"
+        self.cwd.mkdir()
+        self.data = plain / "data"
+        self.launcher = self.data / "bin" / self.launcher.name
+        self.env.update(HOME=str(plain), USERPROFILE=str(plain), CODEX_HOME=str(plain / "codex"),
+                        CLAUDE_CONFIG_DIR=str(plain / "claude"), ASSURANCE_HOME=str(self.data),
+                        ASSURANCE_BIN=str(self.data / "bin"))
+        self.setup_hooks()
+        for p in PROVIDERS:
+            self.start(p)
+            (self.cwd / f"{p}.txt").write_text("work")
+            self.assertIn(f"{p}.txt", self.stop(p)["reason"])
+
     def test_doctor_reports_absent_providers(self):
         self.setup_hooks()
         self.env["PATH"] = str(self.launcher.parent)
@@ -92,7 +110,11 @@ class Installed(unittest.TestCase):
                 body.update(executionNum=0, terminationReason="NO_TOOL_CALL", fullyIdle=True,
                             continuationActive=False)
         body.update(fields)
-        result = subprocess.run(program, shell=True, env=self.env, cwd=self.cwd, capture_output=True,
+        if os.name == "nt" and provider == "claude":  # Claude Code starts hooks in Git Bash there.
+            bash = next(p for p in (parent / "bin" / "bash.exe" for parent in Path(shutil.which("git")).parents)
+                        if p.exists())
+            program = [str(bash), "-c", program]
+        result = subprocess.run(program, shell=isinstance(program, str), env=self.env, cwd=self.cwd, capture_output=True,
                                 input=json.dumps(body), text=True, timeout=25)
         self.assertEqual(result.returncode, 0, result.stderr)
         if not errors:

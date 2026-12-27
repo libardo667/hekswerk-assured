@@ -134,8 +134,22 @@ def beside(home, state, event, base, git, prefs, session_path):
     # A review that 0.2 left open has no parts. It ends with the upgrade and covers nothing.
     known = state.get("baseline", {}).get("parts", {}).keys() | reach(home, state, event, base, prefs).keys()
 
+    def covered(rel):
+        """A nested checkout is reviewed with the one around it, unless that one ignores it."""
+        for outer in known:
+            if rel == outer:
+                return True
+            if rel.startswith(outer + "/"):
+                inner = rel[len(outer) + 1:] + "/"
+                try:
+                    if any((name + "/").startswith(inner) for name in scope.look(base, outer, git)["files"]):
+                        return True
+                except (OSError, ValueError, RuntimeError):
+                    pass  # Unreadable, so nobody can say. Save the nested one.
+        return False
+
     def save(rel):
-        if rel not in known:
+        if not covered(rel):
             part = scope.bundle({rel: scope.look(base, rel, git)})
             keep(home, {**state, "baseline": part, "saved": {}}, event, base, [rel], session_path)
     scope.visit(state, base, event, home, prefs, save)

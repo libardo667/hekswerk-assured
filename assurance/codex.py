@@ -100,7 +100,8 @@ def normalize(raw: dict) -> Event | None:
         if cmd:
             tool_dir = command_directory(raw, raw["tool_input"])
         return Event("scope", **args, targets=hints, command=cmd, tool_cwd=tool_dir if isinstance(tool_dir, str) else "",
-                     inspection=scope.inspection(raw.get("tool_name"), raw.get("tool_input")),
+                     inspection=scope.inspection(raw.get("tool_name"), raw.get("tool_input"),
+                                                 raw.get("agent_type") == ROLE),
                      child=bool(raw.get("agent_id") or raw.get("agent_type")),
                      edits=attribution.intents(raw.get("tool_name"), raw.get("tool_input")))
     if name == "UserPromptSubmit":

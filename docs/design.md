@@ -244,7 +244,8 @@ checkouts with a pending record keep it. Only the records of reviewed
 checkouts can retire on a review pass. If a call names several checkouts,
 each gets its own baseline even when another cannot be read. Work in a further
 checkout during an open review gets a pending record and leaves the frozen
-scope alone. That happens outside the session lock, so it cannot delay evidence.
+scope alone. Shell commands of the reviewer role do not count, and a nested
+checkout belongs to the review of the one around it unless that one ignores it. That happens outside the session lock, so it cannot delay evidence.
 See [home review scope](attribution.md#home-review-scope).
 Each checkout has the ordinary byte limit. Comparisons, reviewer edits,
 reports and rechecks use the same frozen set. A changed or missing

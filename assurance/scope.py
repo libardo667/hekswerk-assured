@@ -24,10 +24,12 @@ def targets(tool, args):
                                   "FilePath", "AbsolutePath", "filePath", "targetFile",
                                   "Cwd", "cwd", "workdir", "work_dir")]
     command = args.get("command", args.get("CommandLine"))
-    if tool in ("Bash", "run_command") and isinstance(command, str):
+    if tool in SHELLS and isinstance(command, str):
         lex = shlex.shlex(command.split("<<", 1)[0][:32768], posix=True,
                           punctuation_chars=";&|()<>")
         lex.whitespace_split = True
+        if tool == "PowerShell":
+            lex.escape = ""  # C:\project is a path there
         last = ""
         try:
             for word in lex:
@@ -35,7 +37,7 @@ def targets(tool, args):
                     continue
                 if "=" in word and not word.startswith("/"):
                     word = word.split("=", 1)[1]
-                if last in ("cd", "pushd", "-C") or "/" in word or "\\" in word:
+                if last in ("cd", "pushd", "-C", "Set-Location") or "/" in word or "\\" in word:
                     paths.append(word)
                 last = word
                 if len(paths) >= 128:
@@ -72,8 +74,11 @@ def git_globals(words, start):
     return start, options
 
 
+SHELLS = ("Bash", "PowerShell", "run_command")
 READERS = {"cat", "ls", "head", "tail", "stat", "wc", "pwd", "cd", "echo", "printf", "grep", "which",
            "du", "df", "cmp", "diff", "jq", "true", "test", "ps", "sleep"}
+CMDLETS = {"get-childitem", "get-content", "get-item", "get-location", "select-string", "set-location", "test-path",
+           "write-output"}
 GIT_READERS = {"status", "diff", "show", "log", "ls-files", "ls-tree", "rev-parse", "rev-list",
                "merge-base", "cat-file", "blame", "describe"}
 SILENCED = re.compile(r"(?:[12&]?>\s*/dev/null|[12]>&[12])(?=$|[\s;|&])")
@@ -114,11 +119,13 @@ def reads(words):
     if exe == "sed":
         return (len(args) > 1 and args[0] == "-n" and not any(w.startswith("-") for w in args[2:])
                 and all(re.fullmatch(r"[0-9]+(?:,(?:[0-9]+|\$))?p", part) for part in args[1].split(";")))
-    return exe in READERS
+    return exe in READERS or exe.lower() in CMDLETS
 
 
-def inspection(tool, args):
+def inspection(tool, args, reviewing=False):
     """Whether a call is known to be read-only. Anything unrecognized counts as work.
+
+    The reviewer only checks, so what it runs in a shell is not this conversation's work.
 
     This list decides if a turn needs a review, so extend it only with commands
     that cannot write. A quoted operator can split a command too often. That
@@ -126,10 +133,15 @@ def inspection(tool, args):
     """
     if tool in ("Read", "Glob", "Grep", "view_file", "list_dir"):
         return True
-    if tool not in ("Bash","run_command") or not isinstance(args, dict):
+    if tool not in SHELLS or not isinstance(args, dict):
         return False
+    if reviewing:
+        return True
     cmd = args.get("command", args.get("CommandLine"))
     if not isinstance(cmd,str) or len(cmd) > 32768:
+        return False
+    # PowerShell quotes and script blocks can hide a command from these rules.
+    if tool == "PowerShell" and re.search(r"""[{}]|\\["']|[^\x00-\x7f]""", cmd):
         return False
     cmd = uncommented(cmd)
     if cmd is None:

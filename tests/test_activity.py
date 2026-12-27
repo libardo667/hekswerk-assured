@@ -681,6 +681,71 @@ class Activity(unittest.TestCase):
                             self.assertIn(f"peer/{name}.py", again)
                         self.assertNotIn("mine/api.py", again)
 
+    def test_the_reviewers_own_checks_are_not_this_conversations_work(self):
+        """A test run by the reviewer once made this conversation answer for another agent's edits."""
+        for p in self.clients():
+            if p == "antigravity":
+                continue  # Its reviewer has no shell.
+            who = dict(agent_id="r", agent_type="hekswerk_reviewer")
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            reason = self.stop(p)
+            self.bash(p, "make -C peer check", child=True, **who)
+            (self.peer / "another agent").touch()
+            self.assertEqual(self.pending(), {"mine"})
+            self.answer(p, reason, "passed")
+            self.assertEqual(self.pending(), set())
+            # The user can chat while a reviewer is still testing.
+            self.start(p, turn="chat")
+            self.bash(p, "make -C peer check", child=True, **who, **({"prompt_id": "chat"} if p == "claude" else {}))
+            (self.peer / "another agent").write_text("more")
+            self.quiet(self.stop(p, turn="chat"))
+            self.assertEqual(self.pending(), set())
+            # An edit always counts, whoever makes it.
+            self.start(p, turn="edit")
+            self.write(p, self.peer / "edit", child=True, **who, **({"prompt_id": "edit"} if p == "claude" else {}))
+            self.assertIn("peer/edit", self.stop(p, turn="edit") or "")
+
+    def test_a_nested_project_belongs_to_the_review_that_reads_it(self):
+        for p in self.clients():
+            for kind in ("submodule", "embedded", "new", "ignored"):
+                with self.subTest(client=p, kind=kind):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    source = self.home / "source"
+                    for root in (self.mine, source):
+                        self.wipe(root)
+                        self.run_git(self.home, "init", "-q", str(root))
+                        (root / "file").write_text("first")
+                        self.run_git(root, "add", "-A")
+                        self.run_git(root, "commit", "-qm", "first")
+                    sub = self.mine / "sub"
+                    if kind == "submodule":
+                        self.run_git(self.mine, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sub")
+                    elif kind != "new":
+                        self.run_git(self.home, "clone", "-q", str(source), str(sub))
+                    if kind == "ignored":
+                        (self.mine / ".git" / "info" / "exclude").write_text("sub\n")
+                    self.start(p)
+                    self.write(p, self.mine / "edit")
+                    reason = self.stop(p)
+                    self.report(p, reason)
+                    if kind == "new":
+                        self.run_git(self.home, "clone", "-q", str(source), str(sub))
+                    self.write(p, self.mine / "edit")
+                    (self.mine / "edit").write_text("repaired")
+                    self.write(p, sub / "file")
+                    self.attest(p, reason, "repaired passed")
+                    again = self.stop(p, stop_hook_active=True, executionNum=1) or ""
+                    apart = kind == "ignored"  # Nobody reviews that one here.
+                    self.assertEqual("mine/sub/file" in again, not apart)
+                    self.assertEqual("Outside this review" in again, apart)
+                    self.answer(p, again, "passed")
+                    self.assertEqual(self.pending(), {"mine/sub"} if apart else set())
+                    self.start(p, turn="next")
+                    self.bash(p, "make -C mine/sub", turn="next")
+                    self.assertEqual("mine/sub/file" in (self.stop(p, turn="next") or ""), apart)
+                self.wipe(self.mine / "sub")
+
     def test_two_hooks_can_save_work_at_the_same_moment(self):
         from assurance.storage import locked
         for p in self.clients():

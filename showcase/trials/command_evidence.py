@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = '45fd095fffc9ed85343e4204f1312015799c2dcb251f6cdd4fb6238ce6572f5c'
+expected = 'e88f6d1df8b2fdccf973f1d2fb2b260fb2f28925d7210ac466b83e052b789534'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
     raise ValueError(f'Use the frozen 0.3.0 build. Expected {expected}, got {actual}')

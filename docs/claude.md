@@ -24,7 +24,7 @@ ask Claude to start the reviewer explicitly when you want a review.
 | `StopFailure` | An API error ended the turn. Record cancellation. |
 | `SubagentStop` | Accept the exact pending round tag from the named role or a substitute agent. |
 | `PreToolUse` | Record whether the turn works or only looks. Subagent calls carry the parent `session_id` and count too. Before a Bash or file edit, register eligible Git checkouts on home turns. For configured Bash deployments, return `permissionDecision` set to `deny` when the [deployment guard](deployment.md) blocks the call. |
-| `PostToolUse`, `PostToolUseFailure` | Match `Bash`. Nonzero exits arrive only through the failure event. An interrupted command cancels the review. |
+| `PostToolUse`, `PostToolUseFailure` | Match `Bash` and `PowerShell`. Nonzero exits arrive only through the failure event. An interrupted command cancels the review. |
 
 ## Workspace
 
@@ -40,5 +40,5 @@ the starting directory and a digest of the prompt ID.
 ## Limits
 
 - There is no event for pressing Escape outside a running tool. Work from that turn is already saved and stays pending.
-- The reviewer role omits editing tools but has Bash. Only its instructions stop a shell command from writing. Snapshots can detect some of these edits.
+- The reviewer role omits editing tools but has a shell. Only its instructions stop a shell command from writing. Snapshots can detect some of these edits.
 - Hooks in this file also run in print mode. `--all` includes Claude.
