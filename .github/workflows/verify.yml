@@ -1,9 +1,17 @@
 name: Verify
 
+# A branch is checked through its pull request. Running each push as well
+# would double the wait for the few hosted Macs.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
+
+# A newer push makes the older run of the same pull request pointless.
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
