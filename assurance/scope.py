@@ -29,10 +29,12 @@ def targets(tool, args):
                           punctuation_chars=";&|()<>")
         lex.whitespace_split = True
         if tool == "PowerShell":
-            lex.escape = ""  # C:\project is a path there
+            lex.escape = ""
         last = ""
         try:
             for word in lex:
+                if tool == "PowerShell":
+                    word = word.replace("\\", "/")  # Both separate folders there.
                 if word == "--":
                     continue
                 if "=" in word and not word.startswith("/"):
@@ -140,8 +142,8 @@ def inspection(tool, args, reviewing=False):
     cmd = args.get("command", args.get("CommandLine"))
     if not isinstance(cmd,str) or len(cmd) > 32768:
         return False
-    # PowerShell quotes and script blocks can hide a command from these rules.
-    if tool == "PowerShell" and re.search(r"""[{}]|\\["']|[^\x00-\x7f]""", cmd):
+    # Script blocks and typographic quotes can hide a command from these rules.
+    if tool == "PowerShell" and re.search(r"[{}]|[^\x00-\x7f]", cmd):
         return False
     cmd = uncommented(cmd)
     if cmd is None:
@@ -151,6 +153,8 @@ def inspection(tool, args, reviewing=False):
         return False
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|\n")
     lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+    if tool == "PowerShell":
+        lex.escape = ""  # An ordinary character there, also before a quote or separator.
     segments = [[]]
     try:
         for word in lex:

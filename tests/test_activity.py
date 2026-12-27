@@ -746,6 +746,106 @@ class Activity(unittest.TestCase):
                     self.assertEqual("mine/sub/file" in (self.stop(p, turn="next") or ""), apart)
                 self.wipe(self.mine / "sub")
 
+    def test_a_nested_project_keeps_its_start_when_the_review_fails(self):
+        for p in self.clients():
+            sub = self.mine / "sub"
+            for other in (False, True):
+                with self.subTest(client=p, other=other):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    (self.mine / "edit").unlink(missing_ok=True)
+                    self.run_git(self.home, "init", "-q", str(sub))
+                    (sub / "tracked").touch()
+                    self.start(p)
+                    # The project around it is under review, or only pending from an earlier turn.
+                    self.write(p, self.mine / "edit")
+                    if other:
+                        self.answer(p, self.stop(p), "failed")
+                        self.start(p, turn="t2")
+                        self.write(p, self.peer / "edit", turn="t2")
+                    turn = {"turn": "t2"} if other else {}
+                    reason = self.stop(p, **turn)
+                    self.write(p, sub / "repair", **turn)
+                    self.answer(p, reason, "failed", **turn)
+                    self.start(p, turn="t3")
+                    self.write(p, sub / "later", turn="t3")
+                    again = self.stop(p, turn="t3") or ""
+                    self.assertIn("mine/sub/repair", again)
+                    self.assertIn("mine/sub/later", again)
+                    self.answer(p, again, "passed", turn="t3")
+                    self.assertNotIn("mine/sub", self.pending())
+                self.wipe(sub)
+
+    def test_a_failed_review_covers_the_nested_project_too(self):
+        """Its files were part of that review, so they are not asked about again unchanged."""
+        for p in self.clients():
+            sub = self.mine / "sub"
+            self.run_git(self.home, "init", "-q", str(sub))
+            (sub / "tracked").touch()
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            reason = self.stop(p)
+            self.report(p, reason)
+            self.write(p, sub / "repair")
+            self.attest(p, reason, "repaired passed")
+            again = self.stop(p, stop_hook_active=True, executionNum=1)
+            self.assertNotIn("Outside this review", again)
+            self.answer(p, again, "failed")
+            self.start(p, turn="next")
+            self.bash(p, "make -C mine/sub", turn="next")
+            self.quiet(self.stop(p, turn="next"))
+            self.assertIn("mine", self.pending())
+            self.wipe(sub)
+
+    def test_a_pass_keeps_nested_work_that_began_before_that_review(self):
+        """The review around it starts from files that already hold that work, so it never shows it."""
+        look = scope.look
+        for p in self.clients():
+            sub = self.mine / "sub"
+            for earlier in (True, False):
+                with self.subTest(client=p, earlier=earlier):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    (self.mine / "edit").unlink(missing_ok=True)
+                    self.run_git(self.home, "init", "-q", str(sub))
+                    (sub / "tracked").touch()
+                    self.start(p, turn="t" if earlier else "t2")
+                    if earlier:  # Saved beside another project's review in an earlier turn.
+                        self.write(p, self.peer / "edit")
+                        (self.peer / "edit").write_text("again")
+                        reason = self.stop(p)
+                        self.write(p, sub / "first")
+                        self.answer(p, reason, "failed")
+                        self.start(p, turn="t2")
+                    else:
+                        self.write(p, sub / "first", turn="t2")
+                    self.write(p, self.mine / "edit", turn="t2")
+
+                    def unreadable(root, rel, *args):
+                        if rel == "mine/sub":
+                            raise ValueError("file limit")
+                        return look(root, rel, *args)
+                    with patch("assurance.scope.look", look if earlier else unreadable):
+                        reason = self.stop(p, turn="t2")
+                    self.assertNotIn("mine/sub/first", reason)
+                    self.answer(p, reason, "passed", turn="t2")
+                    self.assertIn("mine/sub", self.pending())
+                    self.assertNotIn("mine", self.pending())
+                (self.peer / "edit").unlink(missing_ok=True)
+                self.wipe(sub)
+
+    def test_work_in_a_nested_project_reads_the_one_around_it_once(self):
+        """Every command there used to read the whole project around it again."""
+        for p in self.clients():
+            sub = self.mine / "sub"
+            self.run_git(self.home, "init", "-q", str(sub))
+            (sub / "tracked").touch()
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.stop(p)
+            self.bash(p, "make -C mine/sub")
+            with patch("assurance.scope.look", side_effect=AssertionError("read again")):
+                self.bash(p, "make -C mine/sub")
+            self.wipe(sub)
+
     def test_two_hooks_can_save_work_at_the_same_moment(self):
         from assurance.storage import locked
         for p in self.clients():

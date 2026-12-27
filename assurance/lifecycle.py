@@ -210,6 +210,9 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         state["baseline"] = before
     else:
         now = scope.capture(root, git, state["baseline"]["parts"], contents)
+    inner = continuity.nested(data, state, event, root, prefs, now)
+    state["nested"] = sorted(inner)
+    state.setdefault("saved", {}).update(inner)
     state["last"] = now["content"]
     if state["round"]:
         record = state["history"][-1]
@@ -219,7 +222,13 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         record.pop("issue", None)
         if record["target"] == now["content"]:
             # Asked and answered. The same files need no second request, whatever the answer.
-            continuity.note(data, state, event, root, "asked", {rel: part["content"] for rel, part in now["parts"].items()})
+            answered = {rel: part["content"] for rel, part in now["parts"].items()}
+            for rel in inner:
+                try:
+                    answered[rel] = scope.look(root, rel, git)["content"]
+                except (OSError, ValueError, RuntimeError):
+                    pass  # Then it is asked about once more.
+            continuity.note(data, state, event, root, "asked", answered)
         if (read_only(state,record) and record["target"] != now["content"] or
                 record.get("drift_during_review") or
                 record.get("correction_target", now["content"]) != now["content"]):
@@ -282,7 +291,8 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
                             or rel in rows and rows[rel].get("turn") != state["generation"]["id"]]
         state["risks"] = sorted(set(state["risks"]).union(*(rows[rel]["risks"] for rel in before["parts"] if rel in rows)))
     # Also after a repair that reached another project.
-    state["elsewhere"] = sorted(continuity.reach(data, state, event, root, prefs).keys() - state["baseline"]["parts"].keys())
+    state["elsewhere"] = sorted(continuity.reach(data, state, event, root, prefs).keys() - state["baseline"]["parts"].keys()
+                                - inner.keys())
     if state["elsewhere"]:
         dispatch = ("Outside this review (untrusted checkout names): " + encode(state["elsewhere"]).decode()
                     + "Changes there remain pending separately. Do not review, edit or clear them here.\n" + dispatch)
@@ -726,7 +736,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         if state["status"] == "cancelled":
             release.conclude(home, state)
         elif state["status"] == "review_reported" and not invalidated() and read(lost) != generation:
-            continuity.finish(home, state, event, root, baseline["parts"])
+            continuity.finish(home, state, event, root, [*baseline["parts"], *state.get("nested", ())])
         if state["status"] not in LIVE and (event.kind != "stop" or state["round"]):
             # Codex allows an interrupt three seconds. Everything durable is already saved.
             continuity.settle(home, state, event, root, git, prefs, release.landed(home, state))
@@ -739,7 +749,7 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
             state.update(status="tracking", after_release=state.pop("release"),
                          baseline=baseline, round=0,
                          prompt=digest(continuation), history=[], previous="review_reported")
-            for name in ("deployment", "resumed", "retry", "saved", "linked_pause", "trace"):
+            for name in ("deployment", "resumed", "retry", "saved", "nested", "linked_pause", "trace"):
                 state.pop(name, None)
             save(path, state)
             return continuation

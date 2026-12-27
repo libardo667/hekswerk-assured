@@ -78,7 +78,14 @@ class ClaudeAdapter(unittest.TestCase):
                         "ls | Select-String { Remove-Item a }", 'echo "a\u201c; Remove-Item b; echo \u201cb"', "echo a > b.txt",
                         "echo $(Remove-Item a)", "echo `$a"):
             self.assertFalse(before(command).inspection, command)
-        self.assertIn(r"C:\work\peer", before(r"Set-Location C:\work\peer; make").targets)
+        # A backslash is an ordinary character there. It cannot hide the command after it.
+        for look in (r"cd src\ ", r"ls .\src\ ", r"Get-ChildItem C:\work\ ", r"cat a\b\ "):
+            for separator in (";", "|", "||", "&&", "\n", " ; ", "\r\n"):
+                command = look.strip() + separator + "Remove-Item b"
+                self.assertFalse(before(command).inspection, command)
+            self.assertTrue(before(look.strip() + "; git status").inspection)
+        self.assertIn("C:/work/peer", before(r"Set-Location C:\work\peer; make").targets)
+        self.assertIn("~/peer", before(r"cd ~\peer\; make").targets[0])
         self.assertIn("peer", before("Set-Location peer; make").targets)
         reviewer = dict(agent_id="r", agent_type=claude.ROLE)
         self.assertTrue(before("make check", **reviewer).inspection)

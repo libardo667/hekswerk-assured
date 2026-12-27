@@ -111,6 +111,7 @@ def keep(home, state, event, root, names, session_path):
                 row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=path.stem, name=name,
                            baseline=state["baseline"]["parts"][rel], risks=state["risks"],
                            turn=state["generation"]["id"], session=session_path.name, isolated=bool(state.get("isolated")),
+                           beside=bool(state.get("round")),
                            created=int(time.time()))
                 if row["isolated"]:
                     row.update(request=state["contract"], preferences=state["preferences"],
@@ -134,25 +135,26 @@ def beside(home, state, event, base, git, prefs, session_path):
     # A review that 0.2 left open has no parts. It ends with the upgrade and covers nothing.
     known = state.get("baseline", {}).get("parts", {}).keys() | reach(home, state, event, base, prefs).keys()
 
-    def covered(rel):
-        """A nested checkout is reviewed with the one around it, unless that one ignores it."""
-        for outer in known:
-            if rel == outer:
-                return True
-            if rel.startswith(outer + "/"):
-                inner = rel[len(outer) + 1:] + "/"
-                try:
-                    if any((name + "/").startswith(inner) for name in scope.look(base, outer, git)["files"]):
-                        return True
-                except (OSError, ValueError, RuntimeError):
-                    pass  # Unreadable, so nobody can say. Save the nested one.
-        return False
-
     def save(rel):
-        if not covered(rel):
+        if rel not in known:
             part = scope.bundle({rel: scope.look(base, rel, git)})
             keep(home, {**state, "baseline": part, "saved": {}}, event, base, [rel], session_path)
     scope.visit(state, base, event, home, prefs, save)
+
+
+def nested(home, state, event, root, prefs, now):
+    """Records saved during this review for checkouts it reads as part of another one.
+
+    Their work began after that one's, so the review covers all of it. One that
+    the project around it ignores is not in the snapshot and stays separate.
+    """
+    def read(rel):
+        return any(rel.startswith(outer + "/") and any(
+            (name + "/").startswith(rel[len(outer) + 1:] + "/") for name in part["files"])
+            for outer, part in now["parts"].items())
+    return {rel: row["id"] for rel, row in reach(home, state, event, root, prefs).items()
+            if row.get("beside") and row["turn"] == state["generation"]["id"]
+            and rel not in now["parts"] and read(rel)}
 
 
 def note(home, state, event, root, key, values):
