@@ -390,6 +390,38 @@ class Release(unittest.TestCase):
         (self.live/"extra").touch()
         self.assertIn("extra",h.stop("claude",True)["reason"])
 
+    def test_an_edit_after_the_rollout_does_not_clear_earlier_nested_work(self):
+        """The turn goes on after the rollout. Its review starts from files that already hold that work."""
+        h = self.h
+        h.cwd = h.temp
+        outer, sub = h.temp / "outer", h.temp / "outer" / "sub"
+        for root in (outer, sub):
+            self.git("init", "-q", str(root))
+            (root / "tracked").touch()
+
+        def write(path):
+            h.before("claude", file=path)
+            path.write_text("work")
+        self.prepare(self.start())
+        reason = h.stop("claude")["reason"]
+        self.assertIn(self.tip, reason)
+        write(sub / "first")
+        h.reviewer("claude", h.tag(reason))
+        h.attest("claude", reason)
+        rid = re.search(r"assurance deployment run ([0-9a-f]{64})", h.stop("claude", True)["reason"])[1]
+        self.assertFalse(self.arm(rid))
+        self.cli("deployment", "run", rid)
+        write(outer / "edit")
+        reason = h.stop("claude", True)["reason"]
+        self.assertIn("outer/edit", reason)
+        self.assertNotIn("outer/sub/first", reason)
+        h.reviewer("claude", h.tag(reason))
+        h.attest("claude", reason)
+        h.stop("claude", True)
+        pending = [row for row in self.cli("status").splitlines() if row.startswith("Pending review")]
+        self.assertEqual(len(pending), 1, pending)
+        self.assertIn("outer/sub", pending[0])
+
     def test_review_never_moves_to_a_later_commit(self):
         h = self.h
         h.cwd = h.temp  # Neither checkout needs to be in the ordinary delta.
