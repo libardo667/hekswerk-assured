@@ -29,9 +29,13 @@ jobs:
         part: [1, 2, 3]
         exclude:
           - os: macos-latest
-            python: '3.11'
           - os: windows-latest
             python: '3.11'
+        # Hosted Macs are scarce. One runs all parts side by side.
+        include:
+          - os: macos-latest
+            python: '3.13'
+            part: all
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +51,14 @@ jobs:
       - name: Check release digest and replay all three providers
         run: python -I -S -B showcase/trials/command_evidence.py
       - name: Test offline installation, behavior and portability
+        if: matrix.part != 'all'
         run: python -B tests/part.py ${{ matrix.part }}/3
+      - name: Test all parts side by side
+        if: matrix.part == 'all'
+        run: |
+          for part in 1 2 3; do python -B tests/part.py $part/3 > part-$part.log 2>&1 & pids="$pids $!"; done
+          failed=0; for pid in $pids; do wait $pid || failed=1; done
+          tail -n 60 part-*.log; exit $failed
       - name: Check the separate recovery hook and replay the recorded trials
         if: runner.os == 'Linux' && matrix.python == '3.13' && matrix.part == 1
         run: |
