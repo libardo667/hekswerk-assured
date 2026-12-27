@@ -357,17 +357,16 @@ def check(data, prefs, state, event, repo, root, git, ttl):
         return False
     if attribution.identity(repo) != prefs["guards"][str(repo)]["identity"]:
         return False
-    grouped = "heads" in state["baseline"]
     fresh = None
-    if grouped:
-        snap, fresh = scope.include_with_snapshot(root, state["baseline"], repo, git)
-        if snap is not state["baseline"]:
-            state.update(baseline=snap, initial=snap["id"], checkouts=len(snap["heads"]))
+    key = ""
+    if root == Path.home().resolve():
+        key = repo.relative_to(root).as_posix()
+        fresh = scope.include(state, root, key, git)
     elif root != repo:
         return False
-    key = repo.relative_to(root).as_posix() if grouped else ""
     proof = read(receipt(data, state, event, repo), {})
-    if (digest(str(repo)) not in state.get("resumed", {}) and key not in state.get("deployment", {})
+    pending = continuity.load(continuity.place(data, state, event, repo))
+    if ((not pending or pending.get("turn") == state["generation"]["id"]) and key not in state.get("deployment", {})
             and proof.get("build") == state["build"] and proof.get("preferences") == state["preferences"]
             and 0 <= time.time() - proof.get("reviewed", 0) < ttl):
         current = fresh if fresh is not None else workspace.snapshot(repo, git)
@@ -382,7 +381,8 @@ def prepare(data, state, event, root, now, changed, rules):
     if not rules:
         return ""
     requested = state.get("deployment", {})
-    for rel, repo, part in continuity.parts(root, now):
+    for rel, part in now["parts"].items():
+        repo = root / rel
         if (str(repo) not in rules or rules[str(repo)].get("profile")
                 or (rel not in requested and rel not in changed)):
             continue

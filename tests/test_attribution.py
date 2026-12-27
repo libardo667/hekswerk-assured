@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from assurance import antigravity, claude, codex, lifecycle, workspace
+from assurance import antigravity, claude, codex, continuity, lifecycle, workspace
 from assurance.storage import atomic, encode, digest
 
 
@@ -244,7 +244,9 @@ class Attribution(unittest.TestCase):
         with patch.object(workspace, "snapshot", side_effect=AssertionError("foreign snapshot")):
             with self.assertRaises(ValueError):
                 self.event("Stop", cwd=outer)
-        self.assertFalse(list((self.data / "sessions").glob("*.request")))
+        # The interrupted work stays pending with its own copy of the request. The turn's copy is gone.
+        [(_, row)] = continuity.entries(self.data)
+        self.assertEqual(list((self.data / "sessions").glob("*.request")), [continuity.private_request(self.data, row["id"])])
 
     def test_windows_path_spellings_share_one_enrollment(self):
         from pathlib import PureWindowsPath

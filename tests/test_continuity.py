@@ -124,11 +124,12 @@ class Continuity(unittest.TestCase):
                 self.assertIn('"'+p+'"', result["reason"])
                 self.assertIn("Read-only", result["reason"])
                 self.assertIn("autonomous review 1/4", result["reason"])
-                # No evidence delivered. A fresh task must still see the debt.
+                # No evidence delivered. The next change there still brings up the earlier work.
                 self.assertFalse(h.stop(p, True, turn="yes"))
                 h.cwd = h.temp
                 self.begin(p, "again")
                 self.work(p, "again", self.repo)
+                (self.repo / (p + " more")).touch()
                 self.assertIn("work/" + p, h.stop(p, turn="again")["reason"])
 
     def test_resume_then_review_both_batches_once(self):
@@ -292,7 +293,7 @@ class Continuity(unittest.TestCase):
         self.begin("codex", "again")
         self.assertIn("entry", h.stop("codex", turn="again").get("reason", ""))
 
-    def test_home_reference_drift_is_noticed_until_an_explicit_retry(self):
+    def test_changes_beside_the_work_stay_out_of_it(self):
         h = self.h
         h.cwd = h.temp
         for p in installed.PROVIDERS:
@@ -303,34 +304,18 @@ class Continuity(unittest.TestCase):
                 (self.repo/"active").write_text(p)
                 (self.other/"letter").write_text(p)
                 reason = h.stop(p)["reason"]
+                self.assertIn("work/active",reason)
+                self.assertNotIn("other/",reason)
                 (self.other/"in flight").write_text(p)
                 h.reviewer(p,h.tag(reason))
                 h.attest(p,reason)
-                (self.other/"after evidence").write_text(p)
                 self.assertFalse(h.stop(p,True))
                 status = self.status()
                 self.assertRegex(status,rf"{p} [0-9a-f]+ review_reported")
-                self.assertIn("work/active",reason)
-                self.assertNotIn("other/letter",reason)
-                self.assertNotIn("Outside this review",reason)
                 self.assertNotIn("Pending review",status)
-                self.assertRegex(status,r'writer unknown \["other"\]')
                 self.begin(p,"next",work=False)
                 self.assertFalse(h.stop(p,turn="next"))
-                if p != "antigravity":
-                    self.assertIn('writer unknown: ["other"]',h.notice)
-                self.begin(p,"[assurance retry]",prompt="[assurance retry]")
-                reason = h.stop(p,turn="[assurance retry]")["reason"]
-                for path in ("letter","in flight","after evidence"):
-                    self.assertIn("other/"+path,reason)
-                self.assertNotIn("work/active",reason)
-                if p != "antigravity":
-                    h.start(p,turn="t",prompt=reason)
-                h.reviewer(p,h.tag(reason))
-                h.attest(p,reason)
-                self.assertFalse(h.stop(p,True))
-                self.assertNotIn("Pending review",self.status())
-                self.assertNotIn("writer unknown",self.status())
+                self.assertFalse(h.notice)
 
     def test_resume_only_active_checkout_keeps_peer_baseline(self):
         h = self.h
@@ -356,7 +341,7 @@ class Continuity(unittest.TestCase):
         self.assertEqual({line for line in self.status().splitlines() if line.startswith("Pending review")},pending)
         self.assertIn("review_reported",self.status())
 
-    def test_reference_first_changes_during_review(self):
+    def test_a_checkout_only_looked_at_may_change_during_review(self):
         h = self.h
         h.cwd = h.temp
         self.begin("codex","t")
@@ -370,8 +355,6 @@ class Continuity(unittest.TestCase):
         self.assertFalse(h.stop("codex",True))
         self.assertIn("review_reported",self.status())
         self.assertNotIn("Pending review",self.status())
-        self.begin("codex","next",prompt="[assurance retry]")
-        self.assertIn("other/during",h.stop("codex",turn="next")["reason"])
 
     def test_home_drift_in_active_checkout_still_blocks(self):
         h = self.h
@@ -410,9 +393,5 @@ class Continuity(unittest.TestCase):
         h.attest("codex",reason)
         self.assertFalse(h.stop("codex",True))
         self.assertIn("review_reported",self.status())
-        self.assertIn("writer unknown",self.status())
+        self.assertNotIn("Pending review",self.status())
         parked.rename(self.other)
-        self.begin("codex","again",prompt="[assurance retry]")
-        follow = h.stop("codex",turn="again")["reason"]
-        self.assertIn("other/earlier",follow)
-        self.assertNotIn("work/active",follow)

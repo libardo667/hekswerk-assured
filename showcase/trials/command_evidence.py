@@ -6,7 +6,7 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = '95a1f5b63e71c2f35e451bda436c6a685f948efc38dc623d98f05f21820bb84c'
+expected = '6c1284ece9ddcead8e0938ef38bb448e9bc9331b4573b8f4dee100f8cc8e93e1'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
     raise ValueError(f'Use the frozen 0.3.0 build. Expected {expected}, got {actual}')
@@ -16,14 +16,14 @@ from assurance import lifecycle
 from assurance.events import Event
 
 
-def trial(root, provider, mode):
+def trial(root, data, provider, mode):
     def event(kind, **kwargs):
         return Event(kind, 'synthetic', str(root), **kwargs)
 
     state = lifecycle.start(None, event('start'), root, provider, 'standard', None)
-    state['worked'] = True  # A tool call this turn, as the pre-tool hook records it.
+    state.update(worked=True, generation={'id': 'synthetic'})  # What the hooks record before a tool call.
     (root / 'app.txt').write_text('change')
-    if not lifecycle.stop(state, event('stop'), root, None, 'test', root, None, None):
+    if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, None):
         raise ValueError('No initial request')
     token = state['token']
     message = f'assured-review-{token} final'
@@ -57,7 +57,7 @@ def trial(root, provider, mode):
             record('command', command='probe ' + tag, output=tag + ' ' + json.dumps(cases),
                    failed=mode == 'failed')
         record('command', command='echo ' + marker, output=marker)
-        if not lifecycle.stop(state, event('stop'), root, None, 'test', root, None, None):
+        if not lifecycle.stop(state, event('stop'), root, None, 'test', data, None, None):
             return state['status'], attempt
     raise ValueError('Exceeded retry limit')
 
@@ -65,9 +65,9 @@ def trial(root, provider, mode):
 if __name__ == '__main__':
     for provider in ('codex', 'antigravity', 'claude'):
         for mode in ('matching', 'missing', 'unrelated', 'failed', 'absent', 'wrong', 'weak', 'old', 'swap'):
-            with tempfile.TemporaryDirectory() as work:
+            with tempfile.TemporaryDirectory() as work, tempfile.TemporaryDirectory() as data:
                 # Direct lifecycle calls need the resolved root normally supplied by discover().
-                actual = trial(Path(work).resolve(), provider, mode)
+                actual = trial(Path(work).resolve(), Path(data).resolve(), provider, mode)
             expected = ('review_reported', 0) if mode == 'matching' else (
                 'incomplete', int(mode in {'missing', 'unrelated', 'weak', 'old', 'swap'}))
             print(provider, mode, actual)

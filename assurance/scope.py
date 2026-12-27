@@ -188,32 +188,35 @@ def repositories(base, event, hints):
             continue
 
 
-def grouped(files, heads):
-    return {"files": files, "heads": heads, "head": "", "id": digest(encode([heads, files]))}
+def bundle(parts):
+    """Fingerprints of separate checkouts by their name under home, or "" for a project turn."""
+    content = {rel: part.get("content", part["id"]) for rel, part in parts.items()}
+    return {"parts": parts, "content": digest(encode(content))}
 
 
-def include(base, snap, root, git, contents=None):
-    return include_with_snapshot(base, snap, root, git, contents)[0]
-
-
-def include_with_snapshot(base, snap, root, git, contents=None):
-    """Expose the checkout fingerprint only when obtained during this call."""
-    rel = root.relative_to(base).as_posix()
-    if rel in snap["heads"]:
-        return snap, None
-    if len(snap["heads"]) >= 12:
-        raise ValueError("repository limit")
-    if (".." in root.parts or not inside(base, root) or root.resolve() != root
-            or not workspace.has_git(root)):
+def look(root, rel, git, contents=None):
+    """One checkout on its own. A nested one is also part of the checkout around it."""
+    repo = root / rel
+    if rel and (".." in repo.parts or not inside(root, repo) or repo.resolve() != repo or not workspace.has_git(repo)):
         raise ValueError("missing workspace")
-    part = workspace.snapshot(root, git) if contents is None else workspace.snapshot(root, git, contents=contents)
-    files = snap["files"].copy()
-    if len(files) + len(part["files"]) > workspace.MAX_FILES:
-        raise ValueError("file limit")
-    for name, value in part["files"].items():
-        # A later hint for a nested checkout cannot replace an earlier baseline.
-        files.setdefault(rel + "/" + name, value)
-    return grouped(files, {**snap["heads"], rel: part["head"]}), part
+    return workspace.snapshot(repo, git) if contents is None else workspace.snapshot(repo, git, contents=contents)
+
+
+def capture(root, git, names, contents=None):
+    """Read every named checkout again, or fail as a whole. A review needs one stable target."""
+    parts = {}
+    started = time.monotonic()
+    for rel in names:
+        if time.monotonic() - started > 12:
+            raise ValueError("snapshot time limit")
+        parts[rel] = look(root, rel, git, contents)
+    return bundle(parts)
+
+
+def changes(before, after):
+    """Changed paths relative to the turn's directory."""
+    return sorted({f"{rel}/{path}" if rel else path for rel, part in after["parts"].items()
+                   for path in workspace.changes(before["parts"][rel], part)})
 
 
 def isolated(provider, root, prefs):
@@ -223,83 +226,29 @@ def isolated(provider, root, prefs):
 
 
 def extend(state, base, git, event, data, prefs):
-    baseline = state["baseline"]
-    touched = False
+    """Take a baseline of each checkout this call may change, before it runs."""
+    if event.inspection:
+        return
     # An editor names its file. The shell's directory is then only a reference.
-    placed = event.targets if event.edits else (event.cwd, *event.targets)
-    unread = state.get("unread", [])
-    for hints, working in ((placed, not event.inspection), ((event.cwd,), False)):
-        for root in repositories(base, event, hints):
-            if any(root.is_relative_to(p) or Path(p).is_relative_to(root) for p in [data, *prefs["exclude"]]):
-                continue
-            rel = root.relative_to(base).as_posix()
-            if not working and rel in unread:
-                continue
-            try:
-                if isolated(state["provider"], root, prefs):
-                    raise ValueError("start isolated review inside the repository")
-                if working and rel not in baseline["heads"] and len(baseline["heads"]) >= 12:
-                    baseline = needed(state, base, baseline)
-                baseline = include(base, baseline, root, git)
-            except (OSError, ValueError, RuntimeError):
-                if working:
-                    raise
-                # Only a lookup. It cannot cost other work in this turn its review.
-                state["unread"] = unread = [*unread, rel]
-                touched = True
-                continue
-            if working:
-                touched |= work_in(state, rel)
-    if baseline is state["baseline"]:
-        return touched
-    state["checkouts"] = len(baseline["heads"])
-    state["baseline"] = baseline
-    state["initial"] = baseline["id"]
-    return True
+    for root in repositories(base, event, event.targets if event.edits else (event.cwd, *event.targets)):
+        if not any(root.is_relative_to(p) or Path(p).is_relative_to(root) for p in [data, *prefs["exclude"]]):
+            if isolated(state["provider"], root, prefs):
+                raise ValueError("start isolated review inside the repository")
+            include(state, base, root.relative_to(base).as_posix(), git)
+            work_in(state, root.relative_to(base).as_posix())
 
 
-def needed(state, base, snap):
-    """Make room for work by forgetting checkouts this turn only looked at."""
-    heads = snap["heads"]
-    names = set(state.get("activity", ())) | set(state.get("observed", ())) | {
-        rel for rel in heads if digest(str(base / rel)) in state.get("resumed", {})}
-    names = closure(heads, names)
-    return subset(snap, names)
+def include(state, base, rel, git):
+    """Add a checkout to this turn's baseline once. Returns a fingerprint taken now, if any."""
+    parts = state["baseline"]["parts"]
+    if rel not in parts:
+        if len(parts) >= 12:
+            raise ValueError("repository limit")
+        state["baseline"] = bundle({**parts, rel: look(base, rel, git)})
+        return state["baseline"]["parts"][rel]
 
 
 def work_in(state, name):
     """Remember checkouts this turn may have changed. A plain lookup is not enough."""
-    names = state.setdefault("activity", [])
-    if name in names:
-        return False
-    names.append(name)
-    return True
-
-
-def closure(heads, names):
-    """A checkout and one nested inside it share files, so they stay together."""
-    names = set(names) & set(heads)
-    while grown := {h for h in heads if h not in names and any(
-            h.startswith(n + "/") or n.startswith(h + "/") for n in names)}:
-        names |= grown
-    return names
-
-
-def subset(snap, names):
-    prefixes = tuple(name + "/" for name in names)
-    return grouped({k:v for k,v in snap["files"].items() if k.startswith(prefixes)},
-                   {k:v for k,v in snap["heads"].items() if k in names})
-
-
-def capture(root, git, baseline=None, *, contents=None, names=None):
-    if root != Path.home().resolve():
-        return workspace.snapshot(root, git) if contents is None else workspace.snapshot(root, git, contents=contents)
-    snap = grouped({}, {})
-    started = time.monotonic()
-    for rel in (baseline or {}).get("heads", {}):
-        if names is not None and rel not in names:
-            continue
-        if time.monotonic() - started > 12:
-            raise ValueError("snapshot time limit")
-        snap = include(root, snap, root / rel, git, contents)
-    return snap
+    if name not in state["activity"]:
+        state["activity"].append(name)

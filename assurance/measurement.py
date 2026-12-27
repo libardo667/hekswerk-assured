@@ -63,24 +63,34 @@ def repair_notice(state, event, root, git):
     return True
 
 
+def owed(state):
+    """An isolated review stays pending only when it was interrupted or needs an answer."""
+    status = state["status"]
+    if status in ("user_input_required", "blind_needs_decision", "ownership_uncertain"):
+        return True
+    if state["history"] and not state.get("resumed"):
+        return status == "stale_incomplete" and state["history"][-1].get("outcome") == "needs_decision"
+    return status not in ("unchanged", "blind_matched")
+
+
 def stop(state, event, root, git, path):
     if event.continued and not state["round"]:
         lifecycle.close(state, "foreign_continuation")
         return
     snap = workspace.snapshot(root, git)
     state["last"] = snap["id"]
-    if not state["round"] and snap["id"] == state["initial"]:
-        continuity.leave(state, root, snap)
+    before = state["baseline"]["parts"][""]
+    if not state["round"] and workspace.same(before, snap):
         lifecycle.close(state, "unchanged")
         return
     read_only = ("observing_since" in state and
-                 attribution.affected(state, workspace.changes(state["baseline"], snap), ()))
+                 attribution.affected(state, workspace.changes(before, snap), ()))
     if state["round"]:
         prior = state["history"][-1]
         status = prior.get("outcome", "incomplete")
         if snap["id"] == prior["target"]:
-            if status == "matched":
-                continuity.leave(state, root, snap)
+            if status == "needs_decision":
+                continuity.note(path.parent.parent, state, event, root, "needs_answer", {"": True})
             lifecycle.close(state, "blind_" + status)
             return
         if prior.get("read_only") or read_only:
@@ -179,7 +189,7 @@ def measure(home, ticket):
             snap = workspace.snapshot(root, git)
             if snap["id"] != state["history"][-1]["target"]:
                 raise ValueError("stale target")
-            changed = workspace.changes(state["baseline"], snap)
+            changed = workspace.changes(state["baseline"]["parts"][""], snap)
             seals = None
             if state["round"] > 1:
                 audit["commitments"] = state["history"][0]["audit"]["commitments"]

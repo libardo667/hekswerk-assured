@@ -42,7 +42,7 @@ class HomeTurns(unittest.TestCase):
         (self.home / "note").touch()
         self.assertIsNone(self.send("Stop"))
         record = lifecycle.load(next((self.data / "sessions").glob("*.json")))
-        self.assertEqual(record["status"], "no_checkout")
+        self.assertEqual(record["status"], "unchanged")
         self.assertNotIn("baseline", record)
 
     def test_tool_working_directory_can_differ_from_prompt(self):
@@ -76,14 +76,15 @@ class HomeTurns(unittest.TestCase):
         atomic(self.data / "preferences.json", encode({"exclude":[str(self.other / "sub")]}))
         with patch.object(workspace, "snapshot", wraps=workspace.snapshot) as snap:
             self.send("UserPromptSubmit")
-            self.before('cd "$HOME/projects/first repo"', turn_id="stale")
-            self.before(f'cd "{self.other}" && cd "{self.outside}"')
-            self.before('cd ~/.secret; cd ~; cd /; cd ~/projects')
-            self.before('cd ~/projects/../../outside')
+            self.before('cd "$HOME/projects/first repo" && make', turn_id="stale")
+            self.before(f'cd "{self.other}" && cd "{self.outside}" && make')
+            self.before('cd ~/.secret; cd ~; cd /; cd ~/projects; make')
+            self.before('cd ~/projects/../../outside; make')
+            self.before('git -C "$HOME/projects/first repo" status')  # Looking needs no baseline.
             self.assertFalse(snap.called)
-            self.before('git -C "$HOME/projects/first repo" status', agent_id="child")
+            self.before('make -C "$HOME/projects/first repo"', agent_id="child")
             self.assertEqual([x.args[0] for x in snap.call_args_list], [self.repo])
-            self.before("cd ~/projects/other")
+            self.before("cd ~/projects/other; make")
             (self.other/"excluded").touch()
             self.assertIsNone(self.send("Stop"))
             self.assertEqual({x.args[0] for x in snap.call_args_list}, {self.repo})
@@ -114,7 +115,7 @@ class HomeTurns(unittest.TestCase):
                 self.send("UserPromptSubmit",session_id=key,turn_id="next")
                 self.assertNotIsInstance(self.send("Stop",session_id=key,turn_id="next"),str)
                 self.send("UserPromptSubmit",session_id=key,turn_id="retry",prompt="[assurance retry]")
-                self.assertIn("other/letter",self.send("Stop",session_id=key,turn_id="retry"))
+                self.assertNotIn("other/letter",self.send("Stop",session_id=key,turn_id="retry"))
 
     def test_late_edit_in_an_equally_active_checkout_survives_review_interruption(self):
         for i, end in enumerate(("replace", "Interrupt", "Stop")):
@@ -140,7 +141,7 @@ class HomeTurns(unittest.TestCase):
     def test_reference_scan_race_preserves_earliest_snapshot(self):
         from assurance import continuity
         self.send("UserPromptSubmit")
-        self.before("git -C projects/other status")
+        self.before("make -C projects/other")
         self.before('cd "projects/first repo"; echo change > x')
         (self.repo/"x").touch()
         (self.other/"letter").touch()
@@ -154,7 +155,7 @@ class HomeTurns(unittest.TestCase):
             self.assertIn("projects/first repo/x",reason)
             self.assertNotIn("other/letter",reason)
             self.assertEqual({row["name"] for _,row in continuity.entries(self.data)},
-                             {"projects/first repo"})
+                             {"projects/first repo", "projects/other"})
         self.send("UserPromptSubmit",turn_id="next",prompt="[assurance retry]")
         self.assertIn("other/letter",self.send("Stop",turn_id="next"))
 
@@ -170,7 +171,7 @@ class HomeTurns(unittest.TestCase):
         with patch.object(workspace, "inventory", side_effect=AssertionError):
             with self.assertRaisesRegex(ValueError, "missing workspace"):
                 self.send("Stop", session_id="worked")
-            self.assertIn("unreadable", self.send("Stop", session_id="looked").text)
+            self.assertIsNone(self.send("Stop", session_id="looked"))
 
     def test_git_worktree_instead_of_reference_checkout(self):
         subprocess.run([self.git, "-C", str(self.other), "-c", "user.name=Test", "-c",

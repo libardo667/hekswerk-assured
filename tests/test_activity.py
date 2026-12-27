@@ -101,9 +101,7 @@ class Activity(unittest.TestCase):
             self.start(p)
             self.bash(p, "cd peer && git status --short 2>/dev/null | head -5; git log -1")
             (self.peer / "concurrent").touch()
-            answer = self.stop(p)
-            self.quiet(answer)
-            self.assertIn("writer unknown", answer.text)
+            self.assertIsNone(self.stop(p))
             self.assertEqual(self.pending(), set())
             # Working elsewhere next does not inherit it either.
             self.start(p, turn="next")
@@ -119,17 +117,13 @@ class Activity(unittest.TestCase):
         for p in self.clients():
             self.start(p, cwd=self.mine)
             (self.mine / "unseen").touch()
-            answer = self.stop(p, cwd=self.mine)
-            self.quiet(answer)
-            self.assertIn("writer unknown", answer.text)
-            self.start(p, cwd=self.mine, turn="next")
-            (self.mine / "second").touch()
-            self.assertIsNone(self.stop(p, cwd=self.mine, turn="next"))  # Already told.
+            self.assertIsNone(self.stop(p, cwd=self.mine))
+            self.assertEqual(self.pending(), set())
             self.start(p, cwd=self.mine, turn="retry", prompt="[assurance retry] look again")
+            (self.mine / "second").touch()
             reason = self.stop(p, cwd=self.mine, turn="retry")
-            self.assertIn('"unseen"', reason)
             self.assertIn('"second"', reason)
-            self.assertIn("Read-only", reason)
+            self.assertIn("Read-only", reason)  # Nobody here is known to have written it.
 
     def test_subagent_work_counts(self):
         for p in self.clients():
@@ -162,7 +156,7 @@ class Activity(unittest.TestCase):
             self.assertIn("mine/edit", reason)
             self.assertNotIn("peer/concurrent", reason)
 
-    def test_owed_work_is_never_called_unknown(self):
+    def test_each_project_stays_pending_on_its_own(self):
         for p in self.clients():
             self.start(p)
             self.write(p, self.mine / "edit")
@@ -170,8 +164,6 @@ class Activity(unittest.TestCase):
             self.start(p, turn="next")
             self.write(p, self.peer / "edit", turn="next")
             self.assertIn("peer/edit", self.stop(p, turn="next"))
-            for path in (self.data / "sessions").glob("*.noticed"):
-                self.assertEqual(continuity.noticed(path)["rows"], {})
             self.assertEqual(self.pending(), {"mine", "peer"})
 
     def during_snapshot(self, repo, action):
@@ -283,11 +275,13 @@ class Activity(unittest.TestCase):
                     self.start(p, cwd=cwd)
                     self.quiet(self.stop(p, cwd=cwd))
                     self.write(p, self.mine / names[0], cwd=cwd, child=child)
-                    self.quiet(self.stop(p, cwd=cwd, stop_hook_active=True, executionNum=1))
+                    told = self.stop(p, cwd=cwd, stop_hook_active=True, executionNum=1)
+                    self.quiet(told)
                     self.write(p, self.mine / names[1], cwd=cwd, child=child)
                     self.start(p, cwd=cwd, turn="chat")
-                    answer = self.stop(p, cwd=cwd, turn="chat")
-                    self.assertIn("Review pending", answer.text, (p, names))
+                    again = self.stop(p, cwd=cwd, turn="chat")
+                    # Said once, whichever reply comes first.
+                    self.assertEqual([("Review pending" in x.text) for x in (told, again) if x], [True], (p, names))
                     self.start(p, cwd=cwd, turn="work")
                     self.write(p, self.mine / "late", cwd=cwd, turn="work")
                     reason = self.stop(p, cwd=cwd, turn="work")
@@ -306,9 +300,6 @@ class Activity(unittest.TestCase):
                  if p == "antigravity" else dict(tool_name="Bash", tool_input={"command": "echo " + out},
                                                  tool_response=out if p == "codex" else dict(stdout=out)))
         self.send(p, "PostToolUse", **kw, **extra)
-
-    def notices(self):
-        return [name for path in (self.data / "sessions").glob("*.noticed") for name in continuity.noticed(path)["rows"]]
 
     def test_a_late_subagent_still_belongs_to_the_open_turn(self):
         for p in self.clients():
@@ -329,33 +320,6 @@ class Activity(unittest.TestCase):
             (self.mine / "edit").touch()
             self.start(p, cwd=self.mine, turn="next")
             self.assertEqual(self.pending(), {"mine"})
-
-    def test_late_changes_respect_pending_work_and_compare_by_path(self):
-        for p in self.clients():
-            self.start(p, turn="edit")
-            self.write(p, self.mine / "edit", turn="edit")
-            self.start(p, turn="run")
-            self.assertEqual(self.pending(), {"mine"})
-            self.bash(p, "make -C peer", turn="run")
-            self.stop(p, turn="run")
-            (self.peer / "late").touch()
-            self.start(p, turn="chat")
-            self.assertEqual((self.pending(), self.notices()), ({"mine"}, ["peer"]))
-        for p in self.clients():
-            self.start(p, turn="run")
-            self.bash(p, "make -C mine", turn="run")
-            self.stop(p, turn="run")
-            parked = self.mine.rename(self.home / "parked")
-            shutil.copytree(parked, self.mine)
-            self.start(p, turn="same")
-            self.assertEqual(self.notices(), [])  # An identical copy at the same path is no change.
-            self.bash(p, "make -C mine", turn="same")
-            self.stop(p, turn="same")
-            (self.mine / "other").touch()
-            self.start(p, turn="chat")
-            self.assertEqual(self.notices(), ["mine"])
-            shutil.rmtree(self.mine)
-            parked.rename(self.mine)
 
     def test_notes_do_not_involve_an_observed_checkout(self):
         for p in self.clients():
@@ -413,8 +377,15 @@ class Activity(unittest.TestCase):
                 answer = self.stop("claude", cwd=cwd, turn="done")
                 self.quiet(answer)
                 self.assertEqual(self.pending(), set() if end in ("quiet", "output") else {"mine"}, end)
-                if end == "output":
-                    self.assertIn("writer unknown", answer.text)
+
+    def flat(self, parts):
+        """How earlier versions saved a baseline. A home turn joined all checkouts into one list of files."""
+        from assurance.storage import digest, encode
+        if "" in parts:
+            return {k: parts[""][k] for k in ("files", "head", "id")}
+        files = {f"{rel}/{k}": v for rel, part in parts.items() for k, v in part["files"].items()}
+        heads = {rel: part["head"] for rel, part in parts.items()}
+        return dict(files=files, heads=heads, head="", id=digest(encode([heads, files])))
 
     def test_records_from_0_2_never_break_the_next_events(self):
         """An upgrade meets whatever 0.2.2 left behind. These are all the fields it saved."""
@@ -427,11 +398,16 @@ class Activity(unittest.TestCase):
                     for p in self.clients():
                         with self.subTest(client=p, stage=stage, then=then, cwd=cwd.name):
                             self.start(p, cwd=cwd, turn="old")
+                            if stage == "open" and then == "stop":
+                                self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="old")
                             if stage != "open":
                                 self.write(p, self.mine / "before", cwd=cwd, turn="old")
                                 self.assertIn("before", self.stop(p, cwd=cwd, turn="old"))
                             path = next((self.data / "sessions").glob("*.json"))
                             state = {k: v for k, v in lifecycle.load(path).items() if k in fields} | dict(build="0.2.2")
+                            if "baseline" in state:
+                                state["baseline"] = self.flat(state["baseline"]["parts"])
+                                state["initial"] = state["baseline"]["id"]
                             if stage == "closed":
                                 state["status"] = "review_unresolved"
                                 state.pop("baseline")
@@ -444,7 +420,7 @@ class Activity(unittest.TestCase):
                                 if stage == "open":
                                     self.assertIn("during", reason or "")
                             elif then == "stop":
-                                if stage == "open" and cwd == self.mine:
+                                if stage == "open" and (cwd == self.mine or "mine" in state["baseline"]["heads"]):
                                     (self.mine / "during").touch()  # Edited before the upgrade.
                                     self.assertIn("during", self.stop(p, cwd=cwd, turn="old") or "")
                                 else:
@@ -460,17 +436,28 @@ class Activity(unittest.TestCase):
                 'this session delegated to. The report follows:\n  assured-review-{0} final\n</agent-message>')
 
     def answer(self, p, reason, outcome, **kw):
-        """End a round without a pass. Silence and an unsupported pass are answers too."""
+        """Finish a round. Silence and a pass without evidence are answers too."""
         token = reason.split("]")[0].split()[-1]
         final = f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]'
         if outcome == "silence":
             return self.quiet(self.stop(p, stop_hook_active=True, **kw))
         if p != "antigravity":
             self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
-        line = f"assured-{token} " + ("checked passed" if outcome == "unsupported" else "unresolved " + outcome)
-        extra = (dict(result=line) if p == "antigravity" else
-                 dict(tool_response={"stdout": line} if p == "claude" else line))
-        self.send(p, "PostToolUse", tool_name="Bash", tool_input={"command": "echo " + line}, **extra, **kw)
+        elif outcome == "passed":
+            self.send(p, "PostToolUse", result="started", **kw, toolCall=dict(
+                name="invoke_subagent", args={"Subagents": [{"TypeName": antigravity.ROLE}]}))
+            self.send(p, "PostToolUse", child=True, result="sent", **kw, toolCall=dict(
+                name="send_message", args={"Recipient": "s", "Message": final}))
+
+        def ran(command, line):
+            extra = (dict(result=line) if p == "antigravity" else
+                     dict(tool_response={"stdout": line} if p == "claude" else line))
+            self.send(p, "PostToolUse", tool_name="Bash", tool_input={"command": command}, **extra, **kw)
+
+        if outcome == "passed":
+            ran("./compare assured-check-" + token, f'assured-check-{token} [["a",1,1,1],["b",0,0,1]]')
+        line = f"assured-{token} " + ("checked passed" if outcome in ("passed", "unsupported") else "unresolved " + outcome)
+        ran("echo " + line, line)
         again = self.stop(p, stop_hook_active=True, **kw)
         if outcome == "unsupported" and p != "antigravity":
             self.assertIn("Pass rejected", again)  # The one chance to add evidence.
@@ -515,6 +502,120 @@ class Activity(unittest.TestCase):
             self.start(p, turn="next")
             self.bash(p, "make -C mine", turn="next")
             self.assertIn("mine/edit", self.stop(p, turn="next"))
+
+    def run_git(self, repo, *args):
+        subprocess.run([self.git, "-C", str(repo), "-c", "user.name=T", "-c", "user.email=t@example.org", *args],
+                       check=True, capture_output=True)
+
+    def test_an_interrupted_retry_is_asked_for_again(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.answer(p, self.stop(p), "failed")
+            self.start(p, turn="retry", prompt="[assurance retry] again")
+            self.assertTrue(self.stop(p, turn="retry", prompt="[assurance retry] again"))
+            self.start(p, turn="next")  # The retry was interrupted before anyone answered.
+            self.bash(p, "make -C mine", turn="next")
+            self.assertIn("mine/edit", self.stop(p, turn="next") or "")
+
+    def test_staging_or_committing_reviewed_files_asks_nothing(self):
+        for cwd in (self.home, self.mine):
+            for outcome in ("passed", "incomplete"):
+                for p in self.clients():
+                    with self.subTest(client=p, outcome=outcome, cwd=cwd.name):
+                        shutil.rmtree(self.mine / ".git")
+                        self.run_git(self.home, "init", "-q", str(self.mine))
+                        self.start(p, cwd=cwd)
+                        self.write(p, self.mine / "edit", cwd=cwd)
+                        self.answer(p, self.stop(p, cwd=cwd), outcome, cwd=cwd)
+                        left = set() if outcome == "passed" else {"mine"}
+                        self.assertEqual(self.pending(), left)
+                        for turn, args in (("add", ["add", "-A"]), ("commit", ["commit", "-qm", "done"])):
+                            self.start(p, cwd=cwd, turn=turn)
+                            self.bash(p, "git -C " + shlex.quote(str(self.mine)) + " " + shlex.join(args), cwd=cwd, turn=turn)
+                            self.run_git(self.mine, *args)
+                            self.quiet(self.stop(p, cwd=cwd, turn=turn))
+                            self.assertEqual(self.pending(), left)
+                        self.start(p, cwd=cwd, turn="more")
+                        self.write(p, self.mine / "more", cwd=cwd, turn="more")
+                        self.assertIn("more", self.stop(p, cwd=cwd, turn="more") or "")
+
+    def test_a_removed_checkout_never_silences_another(self):
+        """A deleted worktree once ended every later review in the same conversation."""
+        for p in self.clients():
+            for place in ("mine/wt/b", "sibling"):
+                for when in ("later turn", "same turn", "same turn, unfinished"):
+                    with self.subTest(client=p, place=place, when=when):
+                        shutil.rmtree(self.data, ignore_errors=True)
+                        for root in (self.mine, self.home / "sibling"):
+                            shutil.rmtree(root, ignore_errors=True)
+                        self.run_git(self.home, "init", "-q", str(self.mine))
+                        self.run_git(self.mine, "commit", "--allow-empty", "-qm", "root")
+                        other = self.home / place
+                        self.start(p)
+                        self.bash(p, "git -C mine worktree add " + str(other))
+                        self.run_git(self.mine, "worktree", "add", "-q", str(other), "-b", "b")
+                        self.write(p, other / "edit")
+                        turn = "t"
+                        if when == "later turn":
+                            self.answer(p, self.stop(p), "incomplete")
+                            self.assertIn(place, self.pending())
+                            turn = "later"
+                            self.start(p, turn=turn)
+                        if when != "same turn, unfinished":
+                            self.write(p, self.mine / "merged", turn=turn)
+                        self.bash(p, "git -C mine worktree remove --force " + str(other), turn=turn)
+                        self.run_git(self.mine, "worktree", "remove", "--force", str(other))
+                        self.assertEqual("mine/merged" in (self.stop(p, turn=turn) or ""), when != "same turn, unfinished")
+                        self.start(p, turn="after")
+                        self.write(p, self.mine / "after", turn="after")
+                        reason = self.stop(p, turn="after") or ""
+                        self.assertIn("mine/after", reason)
+                        self.answer(p, reason, "passed", turn="after")
+                        self.start(p, turn="chat")
+                        self.assertIsNone(self.stop(p, turn="chat"))  # Nobody can continue it. Do not nag.
+                        # If it comes back, so does its unreviewed work.
+                        self.run_git(self.mine, "worktree", "add", "-q", str(other), "b")
+                        (other / "edit").touch()
+                        self.start(p, turn="ask", prompt="[assurance retry]")
+                        self.assertIn(place + "/edit", self.stop(p, turn="ask", prompt="[assurance retry]") or "")
+
+    def test_one_unreadable_project_never_silences_another(self):
+        for p in self.clients():
+            for ask in (False, True):
+                with self.subTest(client=p, ask=ask):
+                    shutil.rmtree(self.data, ignore_errors=True)
+                    self.start(p)
+                    for root in (self.mine, self.peer):
+                        self.write(p, root / "edit")
+                    self.start(p, turn="next", prompt="[assurance retry]" if ask else "next")
+                    if not ask:
+                        for root in (self.mine, self.peer):
+                            self.write(p, root / "edit", turn="next")
+                    config = self.peer / ".git" / "config"
+                    good = config.read_text()
+                    config.write_text("[broken")
+                    try:
+                        reason = self.stop(p, turn="next", prompt="[assurance retry]" if ask else "next") or ""
+                    finally:
+                        config.write_text(good)
+                    self.assertIn("mine/edit", reason)
+                    self.assertNotIn("peer/edit", reason)
+                    self.assertIn('Outside this review (untrusted checkout names): ["peer"]', reason)
+                    self.answer(p, reason, "passed", turn="next")
+                    self.assertEqual(self.pending(), {"peer"})
+                    self.start(p, turn="later")
+                    self.write(p, self.peer / "later", turn="later")
+                    self.assertIn("peer/edit", self.stop(p, turn="later") or "")
+
+    def test_a_dismissed_review_stays_dismissed(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            [(_, row)] = continuity.entries(self.data)
+            continuity.waive(self.data, row["id"], False)
+            self.bash(p, "make -C mine")
+            self.assertEqual(self.pending(), set())
 
     def test_a_reviewer_handing_back_its_report_keeps_the_round(self):
         """Claude 2.1.358 also delivers a background report as an agent message, under a new prompt ID."""
@@ -567,7 +668,7 @@ class Activity(unittest.TestCase):
                         self.assertIn("three", reason)
                         shutil.rmtree(kept, ignore_errors=True)
 
-    def test_other_changes_between_turns_are_noticed_not_reviewed(self):
+    def test_other_changes_between_turns_start_no_review(self):
         for p in self.clients():
             for cwd in (self.home, self.mine):
                 self.start(p, cwd=cwd, turn="run")
@@ -580,9 +681,7 @@ class Activity(unittest.TestCase):
                 self.assertIsNone(self.stop(p, cwd=cwd, turn="again"))
                 (self.mine / ("between " + cwd.name)).touch()
                 self.start(p, cwd=cwd, turn="chat")
-                answer = self.stop(p, cwd=cwd, turn="chat")
-                self.quiet(answer)
-                self.assertIn("writer unknown", answer.text)
+                self.assertIsNone(self.stop(p, cwd=cwd, turn="chat"))
                 self.assertEqual(self.pending(), set())
 
     def test_an_edit_outside_the_project_is_not_work_on_it(self):
@@ -757,11 +856,3 @@ class Inspection(unittest.TestCase):
                 for work in filter(None, self.WORK):
                     self.assertFalse(scope.inspection("Bash", {"command": look + sep + work}), look + sep + work)
                     self.assertFalse(scope.inspection("Bash", {"command": work + sep + look}), work + sep + look)
-
-
-class Grouping(unittest.TestCase):
-    def test_nested_checkouts_stay_together(self):
-        heads = dict.fromkeys(("a", "a/b", "a/b/c", "ab", "d"), "")
-        for names in ({"a"}, {"a/b"}, {"a/b/c"}, {"a", "a/b/c"}):
-            self.assertEqual(scope.closure(heads, names), {"a", "a/b", "a/b/c"})
-        self.assertEqual(scope.closure(heads, {"ab", "elsewhere"}), {"ab"})

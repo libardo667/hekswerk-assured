@@ -201,9 +201,8 @@ def accept(home, epoch, state, event):
     atomic(dest, encode(book))
     attribution.append(home, epoch, [[stamp, name, state["provider"], state["generation"]["id"],
                                       "process:" + link["session"]] for name, stamp in row[1].items()])
-    if "heads" in state["baseline"]:
-        base = Path.home().resolve()
-        for name in state["baseline"]["heads"]:
-            if digest(str(base/name)) in row[2]:
-                scope.work_in(state, name)
-        return True
+    base = Path.home().resolve()
+    for name in state["baseline"]["parts"]:
+        if name and digest(str(base/name)) in row[2]:
+            scope.work_in(state, name)
+    return True

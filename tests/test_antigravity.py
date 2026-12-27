@@ -43,8 +43,10 @@ class NativeEvents(unittest.TestCase):
         self.event(self.begin, invocationNum=0, initialNumSteps=7)
         self.assertEqual(self.event(self.normal, executionNum=1, continuationActive=True), {})
         self.event(self.begin)
-        # No child delivered the previous review. The next ordinary prompt
-        # must include that original edit even when the user repeats it.
+        # No child delivered the previous review. The same files are not
+        # requested twice, until something changes or the user asks.
+        self.assertNotIn("decision", self.event(self.normal))
+        self.event(self.begin, lastUserInput="[assurance retry]")
         fresh = self.event(self.normal)
         self.assertIn('"main"', fresh["reason"])
         self.assertIn("Read-only", fresh["reason"])
@@ -114,6 +116,7 @@ class NativeEvents(unittest.TestCase):
                         "args":{"CommandLine":"echo "+marker}}, result=marker))
         self.assertFalse(self.event(self.normal, executionNum=1, continuationActive=True))
         self.event(self.begin, lastUserInput="thanks")
+        (self.repo / "later").touch()
         self.assertIn('"main"',self.event(self.normal).get("reason",""))
 
     def test_only_distinct_final_deliveries_support_review(self):

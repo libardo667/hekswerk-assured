@@ -47,21 +47,18 @@ On a home turn, the hook chooses the review scope at the first Stop. It
 covers the checkouts this turn worked in: native edit targets, checkouts
 named by shell commands that are not known to be read-only, and confirmed
 process writes. Subagent calls count as this turn's work. Earlier pending
-work in those checkouts is included. Nested checkouts and deployment
-reviews stay together. If none of them changed, the review covers changed
+work in those checkouts is included, and so are the checkouts a requested
+deployment depends on. If none of them changed, the review covers changed
 checkouts under observation, because a script may not name what it edits.
 A scope decision never asserts who wrote the final bytes.
 
-Looking at a checkout creates no review. If its files change during the
-turn, the hook notes that the writer is unknown. An `[assurance retry]`
-prompt reviews such changes from their starting point.
+Looking at a checkout creates no review. If someone else changes it
+meanwhile, this turn neither reviews nor reports that.
 
 For example, Codex edits project A and checks the Git status of B. Claude
 commits in B while the reviewer reads A. Codex's review can finish for A.
-The hook notes that B changed, even when its first change happens during the
-review. This is not pending work and blocks nothing. Claude's own review is
-independent. A checkout with earlier pending work keeps that record, bound
-to its original directory identity.
+Claude's own review covers B. A checkout with earlier pending work keeps that
+record.
 If both agents change A, drift in A prevents a clean review and keeps
 the original baseline for a fresh read-only review.
 

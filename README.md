@@ -167,9 +167,8 @@ checkout before editing. A direct file edit, a literal shell path or a command
 like `git -C "$HOME/projects/my app" status` can identify it. Use the same
 approach for each linked worktree. Assured takes a baseline before the tool
 runs. At the end of the turn, the checkouts where the agent worked are
-reviewed together. If another agent changes a checkout that yours only
-inspected, `assurance status` notes the change with an unknown writer. It
-needs no review here and blocks nothing. Earlier pending work in a checkout
+reviewed together. A checkout it only inspected is left out, also when
+another agent changes it. Earlier pending work in a checkout
 this turn left alone stays pending. See [how reviews are grouped](docs/attribution.md#home-review-scope).
 
 The hook never inventories home. It looks up Git markers from tool paths
@@ -177,8 +176,7 @@ in non-hidden top-level directories under home. Standard exclusions apply.
 Start inside the repository for isolated review.
 Commands that compute paths, create a checkout and edit it in one step, or
 use tools without a matching hook can escape detection. For those cases
-and non-Git work, start inside the project. Check `assurance status` for
-the checkout count. `no_checkout` means no eligible checkout was captured.
+and non-Git work, start inside the project.
 
 ## Ordinary use with the default reviewers
 
@@ -229,9 +227,9 @@ ask and wait. No background review starts while you are deciding.
 A reply gives no automatic permission to deploy. The optional deployment guard
 checks review evidence separately from your approval.
 
-Assured saves outstanding edits before requesting native review and when a
-turn pauses. If you interrupt the work or its review, or the reviewer never
-replies, those edits stay pending. Cancellation itself starts no work.
+Assured saves where work in a project began, before the first edit or
+command there. If you interrupt the work or its review, or the reviewer never
+replies, that work stays pending. Cancellation itself starts no work.
 Run `assurance status` to see **Pending review** entries,
 including ones older than the ten latest sessions. Return to the same
 conversation and checkout. Conversation leaves the entry alone. Unless
@@ -240,29 +238,27 @@ or command there leads to a fresh read-only review at Stop. A prompt starting
 with `[assurance retry]` asks for it directly. It covers the net changes since the original baseline, including commits and changes
 by other writers. Check the original request before drawing conclusions.
 
-**After a failed or postponed review**, the same files at the same revision stay
-pending without another request, even after commands that leave them
-unchanged. Editing them, requesting a guarded
+**After a failed or postponed review**, the same files stay pending without
+another request, even after you stage or commit them. Editing them, requesting a guarded
 deployment review, or starting a prompt with `[assurance retry]` asks for
 another review. A deferred review cannot authorize deployment.
 
 - A conversation can move between home and an eligible Git checkout
-  under home. Other projects keep their own records. A record belongs to the
+  under home. Each project keeps its own record, so one that is deleted or
+  cannot be read does not affect the others. A record belongs to the
   path. If another folder takes its place, the review compares the files found
-  there. Exclusions and the home inventory limits still apply. A home turn can
-  defer overlapping checkouts to preserve separate starting points.
-  Return directly to each original checkout if needed. A new conversation or provider
-  does not inherit outstanding work.
-- A completed review on a stable snapshot or an exact return to the
-  original snapshot clears the entry. Cancellation, missing evidence and
+  there. Exclusions and the home inventory limits still apply.
+  A new conversation or provider does not inherit outstanding work.
+- A completed review on a stable snapshot, or files that are back to how they
+  started, clears the entry. Cancellation, missing evidence and
   the passage of time do not clear it. A new turn uses fresh evidence.
   Earlier releases cannot recover a discarded baseline retroactively.
 - To explicitly waive an entry yourself, inspect `assurance waive ID --dry-run`
   and run `assurance waive ID` with that full pending ID. A waiver removes
   one reminder without recording a pass. Anyone with access to the same
   account can modify this local state.
-- The private data directory keeps path fingerprints, Git heads, directory
-  identities and eligible checkout names while pending. Ordinary review
+- The private data directory keeps path fingerprints, Git heads and eligible
+  checkout names while pending. Ordinary review
   saves no prompt text. [Isolated review](docs/isolated-review.md) has
   separate request retention rules.
 
@@ -381,7 +377,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.3.0 SHA-256 is `95a1f5b63e71c2f35e451bda436c6a685f948efc38dc623d98f05f21820bb84c`.
+0.3.0 SHA-256 is `6c1284ece9ddcead8e0938ef38bb448e9bc9331b4573b8f4dee100f8cc8e93e1`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

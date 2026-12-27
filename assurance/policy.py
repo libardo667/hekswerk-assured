@@ -141,7 +141,7 @@ def continuation(state, dispatch, paths, observations=None):
             sample += " Request history incomplete."
         sample += "\n" + "\n".join(labels[:len(names)])
         repair = "Read-only review. Do not repair files in this round. Report findings and request explicit scope for any fixes."
-    if state.get("resumed") or state.get("recalled") or state.get("linked_pause"):
+    if state.get("resumed") or state.get("linked_pause"):
         repair = ("Read-only review of paused and current changes. Use the original request and subsequent constraints. "
                   "If the original scope is unclear, report unresolved. No repairs or deployment in this review.")
     extra = state["specialists"]

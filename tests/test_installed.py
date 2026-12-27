@@ -292,7 +292,8 @@ class Installed(unittest.TestCase):
                 self.start(client)
                 target.write_text(client)
                 self.assertIn(" measure ", self.stop(client)["reason"])
-        self.assertEqual(len(list(sessions.glob("*.request"))), 2)
+        # One for the open turn and one for its pending record, per authorized client.
+        self.assertEqual(len(list(sessions.glob("*.request"))), 4)
 
     def test_codex_expands_home_before_resolving_tool_directory(self):
         self.setup_hooks()
@@ -814,13 +815,15 @@ console.log(process.argv[1], JSON.stringify(rows));
         self.attest("codex", reason)
         marker = self.cwd / ".git"
         marker.write_text("invalid")
-        self.reviewer("codex", self.tag(reason))
+        with self.assertRaisesRegex(AssertionError, "Git inventory failed"):
+            self.reviewer("codex", self.tag(reason))
         marker.unlink()
         self.assertFalse(self.stop("codex", True))
         status = self.cli("status", installed=True)
-        self.assertIn("ownership_uncertain", status)
         self.assertNotIn("review_reported", status)
+        self.assertIn("Pending review", status)
         self.start("codex", turn="next")
+        (self.cwd / "more").touch()
         self.assertIn('"source"', self.stop("codex", turn="next")["reason"])
 
     def test_later_review_scan_failure_disarms_pass(self):
@@ -864,7 +867,7 @@ console.log(process.argv[1], JSON.stringify(rows));
         reason = self.stop(p)["reason"]
         self.assertIn('"early"', reason)
         self.assertFalse(self.stop(p, True))
-        self.start(p)
+        self.start(p, lastUserInput="[assurance retry]")
         retry = self.stop(p)["reason"]
         self.assertIn('"early"', retry)
         self.assertIn("Read-only", retry)

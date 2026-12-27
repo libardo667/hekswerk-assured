@@ -1,4 +1,9 @@
-"""Outstanding reviews outlive turn records. No saved commands or review authority."""
+"""One saved starting point per project and conversation, kept until its work needs no review.
+
+It is written when work in the project begins and never moves. It goes away
+when a review passes, when the files read as they did at the start, or when
+the user dismisses it. Projects are saved, compared and cleared separately.
+"""
 from pathlib import Path
 import re
 import secrets
@@ -10,57 +15,31 @@ from .storage import atomic, digest, encode, locked, read, remove
 
 
 def adopt(state):
-    """Fit a record from 0.2, which reviewed every visible change and never noted where a turn worked.
-
-    An open turn keeps its baseline. A requested review had already replaced
-    the original with the reviewed files, so it leaves nothing to carry over.
-    """
-    if state and "baseline" in state and "activity" not in state:
-        if state["history"]:
-            del state["baseline"]
-        else:
-            state.update(worked=True, activity=list(state["baseline"].get("heads", ())))
-
-
-def owned(state):
-    """Pending IDs owned by this turn, including work first dispatched here."""
-    return {**state.get("resumed", {}), **state.get("inflight", {})}
-
-
-def advance(state, now, changed):
-    """Keep enough to reconstruct the first baseline if a reviewer needs user input."""
-    before = state["baseline"]
-    origin = state.setdefault("origin", {k:v for k,v in before.items() if k != "files"})
-    undo = origin.setdefault("undo", {})
-    for name in changed:
-        undo.setdefault(name, before["files"].get(name))
-    state["baseline"] = now
-
-
-def restore(before, origin):
-    if not origin:
-        return before
-    files = before["files"].copy()
-    for name, value in origin["undo"].items():
-        if value is None:
-            files.pop(name, None)
-        else:
-            files[name] = value
-    return dict({k:v for k,v in origin.items() if k != "undo"}, files=files)
-
-
-def parts(root, snap):
-    if "heads" not in snap:
-        yield "", root, snap
+    """Fit a record from an earlier version, which could be open during the upgrade."""
+    snap = state and state.get("baseline")
+    if not snap or "parts" in snap:
         return
-    for rel, head in snap["heads"].items():
-        prefix = rel + "/"
-        files = {k[len(prefix):]: v for k,v in snap["files"].items() if k.startswith(prefix)}
-        yield rel, root / rel, dict(head=head, files=files, id=digest(encode([head, files])))
+    if state["history"]:
+        del state["baseline"]  # It already held the files under review, not where the work began.
+        return
+    parts = {"": snap}
+    if "heads" in snap:
+        parts = {}
+        for rel, head in snap["heads"].items():
+            files = {k[len(rel)+1:]: v for k, v in snap["files"].items() if k.startswith(rel + "/")}
+            parts[rel] = dict(head=head, files=files, id=digest(encode([head, files])))
+    state["baseline"] = scope.bundle(parts)
+    if "activity" not in state:
+        # 0.2 reviewed every visible change and never noted where a turn worked.
+        state.update(worked=True, activity=list(parts) if "heads" in snap else [])
 
 
 def directory(home, state, event):
     return home / "pending" / digest(encode([state["provider"], event.session]))
+
+
+def place(home, state, event, repo):
+    return directory(home, state, event) / (digest(str(repo)) + ".json")
 
 
 def load(path):
@@ -77,247 +56,179 @@ def write(path, data):
     atomic(path, encode(dict(pending=data, checksum=digest(encode(data)))))
 
 
+def entries(home):
+    for path in sorted((home / "pending").glob("*/*.json")):
+        row = load(path)
+        if row:
+            yield path, row
+
+
 def private_request(home, token):
     # Existing isolated-mode purge rules apply, including disable and uninstall.
     return home / "sessions" / (digest("pending:" + token) + ".request")
 
 
-def outstanding(state):
-    """Keep the original baseline when a review lost its stable target."""
-    status = state["status"]
-    if status in ("user_input_required", "review_unresolved", "blind_needs_decision",
-                  "ownership_uncertain", "stale_after_report"):
-        return True
-    if status == "incomplete":  # Remember that this review was asked for.
-        return bool(state.get("asked"))
-    if not state["history"]:
+def worked(state, *, closing=False):
+    """The projects this turn may have changed. A project turn has only one."""
+    if "" in state["baseline"]["parts"]:
+        return [""] if state.get("worked") else []
+    names = state["activity"]
+    if closing and state.get("worked") and not names:
+        names = state.get("observed", ())  # An opt-in to catch work that never names its checkout.
+    return [rel for rel in names if rel in state["baseline"]["parts"]]
+
+
+def keep(home, state, event, root, names, *, session_path=None):
+    """Save where work in these projects began. Later work never moves an earlier start.
+
+    Once per turn, so a review the user dismissed meanwhile does not come back.
+    """
+    saved = state.setdefault("saved", {})
+    fresh = [rel for rel in names if rel not in saved]
+    if not fresh or state.get("needs_request"):  # That isolated review still waits for its own request.
         return False
-    last = state["history"][-1]
-    return status == "stale_incomplete" and last.get("outcome") == "needs_decision"
-
-
-def reserve(home, state, event, root, baseline, session_path=None):
-    """Record the earliest outstanding fingerprint. No review runs during a pause."""
-    folder = directory(home, state, event)
     base = Path.home().resolve()
-    # Persist first. A failed or interrupted scan cannot discard the obligation.
-    saved = []
-    with locked(folder / "pending.lock"):
-        for rel, repo, snap in parts(root, baseline):
-            key = digest(str(repo))
-            path = folder / (key + ".json")
-            # Resumed work already has a durable owner. A superseded turn
-            # must not recreate a row since retired by review or waiver.
-            owner = owned(state).get(key)
-            if owner and session_path is None:
-                continue
-            old = load(path)
-            if (old and (session_path is None or old["id"] != owner)) or (owner and not old):
-                continue  # Another generation already owns this record.
-            name = rel or (repo.relative_to(base).as_posix()
-                           if workspace.has_git(repo) and scope.inside(base, repo) else "")
-            row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=key,
-                       name=name, baseline=snap, risks=state["risks"],
-                       isolated=bool(state.get("isolated")), created=int(time.time()))
-            # A review requested since then and left without an answer is owed again.
-            asked = state.get("asked", {}).get(rel) or not state["history"] and old and old.get("asked")
-            if asked and asked != snap["id"]:
-                row["asked"] = asked
-            if row["isolated"]:
-                row["request"] = state["contract"]
-                row["original"] = state.get("original_request", row["request"])
-                row["needs_answer"] = bool(state["history"] and
-                                           state["history"][-1].get("outcome") == "needs_decision")
-                row["preferences"] = state["preferences"]
-                data = read(session_path.with_suffix(".request"), {})
-                if data.get("id") == state["generation"]["id"] and digest(data["text"]) == row["request"]:
-                    created = data["created"]
-                    atomic(private_request(home, row["id"]), encode(dict(text=data["text"], created=created)))
-            write(path, row)
-            if old and old["isolated"]:
-                remove(private_request(home, old["id"]))
-            saved.append((path, row, repo))
-    return saved
+    with locked(directory(home, state, event) / "pending.lock"):
+        for rel in fresh:
+            repo = root / rel
+            path = place(home, state, event, repo)
+            row = load(path)
+            if not row:
+                name = rel or (repo.relative_to(base).as_posix()
+                               if workspace.has_git(repo) and scope.inside(base, repo) else "")
+                row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=path.stem, name=name,
+                           baseline=state["baseline"]["parts"][rel], risks=state["risks"],
+                           turn=state["generation"]["id"], isolated=bool(state.get("isolated")),
+                           created=int(time.time()))
+                if row["isolated"]:
+                    row.update(request=state["contract"], preferences=state["preferences"],
+                               original=state.get("original_request", state["contract"]))
+                    text = read(session_path.with_suffix(".request"), {})
+                    if text.get("id") == state["generation"]["id"] and digest(text["text"]) == row["request"]:
+                        atomic(private_request(home, row["id"]),
+                               encode(dict(text=text["text"], created=text["created"])))
+                write(path, row)
+            saved[rel] = row["id"]
+    return True
 
 
-def dispatched(home, state, event, root):
-    """Reserve the entire native review scope once, including clean participants.
-
-    Another writer can change any participant after dispatch. Keep the same
-    IDs through delivery and rechecks, even during a transient revert.
-    Unlike a resumed review this turn may still repair.
-    """
-    before = restore(state["baseline"], state["origin"])
-    rows = reserve(home, state, event, root, before)
-    state["inflight"] = {row["workspace"]: row["id"] for _, row, _ in rows}
+def note(home, state, event, root, key, values):
+    """Add to these projects' records without touching where their work began."""
+    with locked(directory(home, state, event) / "pending.lock"):
+        for rel, value in values.items():
+            path = place(home, state, event, root / rel)
+            row = load(path)
+            if row and row["id"] == state["saved"].get(rel):
+                write(path, {**row, key: value})
 
 
-def unfinished(state):
-    """Work closed before a reviewer ever saw it, such as an early interruption."""
-    return bool(state.get("worked") and not state["history"] and state["status"] in (
-        "cancelled", "incomplete", "expired", "superseded", "foreign_continuation", "ownership_uncertain"))
-
-
-def involved(state, root, heads):
-    """Checkouts this turn may have changed, or already owes a review for."""
-    names = set(state.get("activity", ()))
-    if state.get("worked") and not names:
-        names = set(state.get("observed", ()))  # An opt-in to catch work that never names its checkout.
-    return scope.closure(heads, names | {rel for rel in heads if digest(str(root / rel)) in owned(state)})
-
-
-def suspend(home, state, event, root, baseline, session_path, *, renew=True):
-    """Only work is an obligation. Everything else this turn looked at is a notice."""
-    if not state["round"]:
-        if "heads" in baseline:
-            keep = involved(state, root, baseline["heads"])
-            notice(session_path, root, scope.subset(baseline, baseline["heads"].keys() - keep))
-            baseline = scope.subset(baseline, keep)
-        elif not (state.get("worked") or owned(state)):
-            notice(session_path, root, baseline)
-            return []
-    return reserve(home, state, event, root, baseline, session_path if renew else None)
-
-
-def clear_reverts(saved, git, landed=None):
-    deadline = time.monotonic() + 12
-    for path, row, repo in saved:
+def rows_in(folder):
+    for path in folder.glob("*.json"):
         try:
-            if time.monotonic() >= deadline or repo.resolve() != repo:
-                continue
-            now = workspace.snapshot(repo, git)["id"]
-            if now == row["baseline"]["id"] or landed == (str(repo), row["baseline"]["id"], now):
-                retire(path, row["id"])
-        except (ValueError, RuntimeError, OSError):
-            continue  # Keep uncertain work visible, including missing checkouts.
+            if row := load(path):
+                yield path, row
+        except (ValueError, KeyError, TypeError):
+            continue  # Shown as damaged by assurance status. The others still count.
 
 
-def noticed(session_path):
-    return read(session_path.with_suffix(".noticed"), {"rows": {}, "told": []})
-
-
-def notice(session_path, root, snap):
-    """Keep the earliest fingerprint of a change nobody here is known to have made.
-
-    This is not a pending review. It blocks nothing and starts nothing. An
-    explicit retry can use it as the starting point.
-    """
-    book = noticed(session_path)
-    before = len(book["rows"])
-    for rel, _, part in parts(root, snap):
-        if rel not in book["rows"] and len(book["rows"]) < 12:
-            book["rows"][rel] = dict(baseline=part, since=int(time.time()))
-    if len(book["rows"]) != before:
-        atomic(session_path.with_suffix(".noticed"), encode(book))
-
-
-def refresh(session_path, root, git, *, drop=()):
-    """Forget notices that were reviewed or whose checkout is back where it was."""
-    book = noticed(session_path)
-    if not book["rows"]:
-        return
-    kept = {}
-    deadline = time.monotonic() + 5  # Tidying only. An unchecked notice simply stays.
-    for rel, row in book["rows"].items():
-        if rel in drop:
-            continue
+def reach(home, state, event, root, prefs):
+    """This conversation's saved projects that a turn started here may read, by name."""
+    rows = {}
+    for path, row in rows_in(directory(home, state, event)):
+        rel = "" if path.stem == state["workspace"] else row["name"]
         repo = root / rel
-        try:
-            if (time.monotonic() < deadline and repo.resolve() == repo
-                    and workspace.snapshot(repo, git)["id"] == row["baseline"]["id"]):
-                continue
-        except (ValueError, RuntimeError, OSError):
-            pass
-        kept[rel] = row
-    if len(kept) != len(book["rows"]):
-        atomic(session_path.with_suffix(".noticed"), encode(dict(book, rows=kept)))
-
-
-def idle(home, state, root, git, event, session_path):
-    """A turn without work asks for no review. Compare, but only to keep the record honest."""
-    folder = directory(home, state, event)
-    baseline = state["baseline"]
-    pending, changed = False, []
-    deadline = time.monotonic() + 12
-    for rel, repo, part in parts(root, baseline):
-        try:
-            here = time.monotonic() < deadline and repo.resolve() == repo  # Never follow a new link.
-            now = workspace.snapshot(repo, git)["id"] if here else None
-        except (ValueError, RuntimeError, OSError):
-            now = None
-        key = digest(str(repo))
-        token = state.get("resumed", {}).get(key)
-        if token and now == part["id"]:
-            retire(folder / (key + ".json"), token)
-        elif token:
-            pending = True
-        elif now != part["id"]:
-            changed.append(rel)
-        state["last"] = now or ""
-    if changed:
-        notice(session_path, root, scope.subset(baseline, changed) if "heads" in baseline else baseline)
-    return ("review_pending" if pending else "changes_noticed" if changed else
-            "no_checkout" if baseline.get("heads") == {} else "unchanged")
-
-
-def leave(state, root, now):
-    """Remember where a finished turn left its checkouts. Something it started may still write there."""
-    state["left"] = dict(snap=now)
-
-
-def catch_up(home, state, left, root, git, prefs, session_path):
-    """Notice changes since the previous turn, before this turn's baseline hides them.
-
-    Their writer is unknown. A background command that finished in between
-    proves nothing about who wrote what, or that the user wants to proceed.
-    """
-    if not left:
-        return
-    changed = []
-    deadline = time.monotonic() + 5
-    for rel, repo, part in parts(root, left["snap"]):
-        if (digest(str(repo)) in owned(state)  # That review already starts earlier.
+        if (digest(str(repo)) != path.stem or rel and row["isolated"]
                 or any(repo.is_relative_to(p) or Path(p).is_relative_to(repo) for p in (home, *prefs["exclude"]))
-                or rel and scope.isolated(state["provider"], repo, prefs)):
+                or row["isolated"] != scope.isolated(state["provider"], repo, prefs)):
             continue
+        rows[rel] = row
+    return dict(sorted(rows.items(), key=lambda item: item[1]["created"]))
+
+
+def settle(home, state, event, root, git, prefs, landed=None):
+    """Clear projects that read as they did at the start. One that cannot be read stays."""
+    left = []
+    deadline = time.monotonic() + 12
+    for rel, row in reach(home, state, event, root, prefs).items():
         try:
-            if repo.resolve() != repo:
-                continue  # A link now. Nothing to compare.
-            if not rel:
-                now = state["baseline"]["id"]
-            else:
-                now = workspace.snapshot(repo, git)["id"] if time.monotonic() < deadline else None
+            if time.monotonic() < deadline and settled(root / rel, row["baseline"], scope.look(root, rel, git), landed):
+                retire(place(home, state, event, root / rel), row["id"])
+                continue
         except (OSError, ValueError, RuntimeError):
-            now = None  # Unreadable. Say so.
-        if now != part["id"]:
-            changed.append(rel)
-    if changed:
-        notice(session_path, root, scope.subset(left["snap"], changed) if "heads" in left["snap"] else left["snap"])
+            pass
+        left.append(rel)
+    return left
 
 
-def announce(home, state, event, session_path, releases=()):
-    """One line when the outstanding set changes. Repeating it on every reply is noise."""
-    book = noticed(session_path)
-    folder = directory(home, state, event)
-    names = lambda rows: sorted({name or "this project" for name in rows})
-    rows = [row for path in folder.glob("*.json") if (row := load(path))]
-    pending = names([*(row["name"] for row in rows), *releases])
-    unknown = names(book["rows"])
-    # New work under a familiar name is news. Compare the records, not the names.
-    now = [sorted([*(row["id"] for row in rows), *releases]),
-           sorted([rel, row["since"], row["baseline"]["id"]] for rel, row in book["rows"].items())]
-    if now == book["told"] or not (pending or unknown or book["told"]):
-        return
-    atomic(session_path.with_suffix(".noticed"), encode(dict(book, told=now)))
-    text = []
-    if pending:
-        text.append("Review pending for " + encode(pending).decode().strip()
-                    + ". It continues with the next change there or a prompt starting with [assurance retry].")
-    if unknown:
-        text.append("Changed or unreadable during this conversation, writer unknown: " + encode(unknown).decode().strip()
-                    + ". No review started. A prompt starting with [assurance retry] asks for one.")
-    if text:
-        return Notice("Assured. " + " ".join(text))
+def settled(repo, before, now, landed=None):
+    """Nothing to review, or exactly the move a reviewed rollout made."""
+    return workspace.same(before, now) or landed == (str(repo), before["id"], now["id"])
+
+
+def gather(home, state, event, root, git, prefs, *, forced=(), landed=None, contents=None):
+    """Compare each project this turn worked in with its own starting point.
+
+    One that cannot be read keeps its record and costs the others nothing.
+    A project already asked about waits for a change, unless the user or a
+    deployment asks.
+    """
+    rows = reach(home, state, event, root, prefs)
+    own = state["baseline"]["parts"]
+    names = dict.fromkeys([*worked(state), *forced])
+    if state.get("retry"):
+        names |= dict.fromkeys([*rows, *own])
+    before, now, clean, outcome, error = {}, {}, {}, None, None
+    started = time.monotonic()
+
+    def compare(rel):
+        nonlocal outcome, error
+        row = rows.get(rel)
+        start = row["baseline"] if row else own.get(rel)
+        if start is None:
+            return
+        try:
+            if time.monotonic() - started > 12:
+                raise ValueError("snapshot time limit")
+            if len(now) >= 12:
+                raise ValueError("repository limit")
+            part = scope.look(root, rel, git, contents)
+            if sum(len(p["files"]) for p in (*now.values(), part)) > workspace.MAX_FILES:
+                raise ValueError("file limit")
+        except (OSError, ValueError, RuntimeError) as problem:
+            if rel in forced:
+                raise  # A deployment cannot go ahead on the rest.
+            if (root / rel).exists():  # A removed folder has nothing left to read.
+                error = error or problem
+            return
+        if rel not in forced and settled(root / rel, start, part, landed):
+            if workspace.same(start, part):
+                clean[rel] = start, part
+            else:
+                outcome = "deployed"
+                if row:
+                    retire(place(home, state, event, root / rel), row["id"])
+        elif rel not in forced and not state.get("retry") and row and row.get("asked") == part["content"]:
+            outcome = "review_deferred"
+        else:
+            before[rel], now[rel] = start, part
+
+    for rel in names:
+        compare(rel)
+    if not now:
+        # Nothing moved where this turn is known to have worked. An observed
+        # checkout may still hold the effect of a script that never named it.
+        for rel in state.get("observed", ()):
+            if rel in own and rel not in names:
+                compare(rel)
+    if error and not now:
+        raise error
+    for rel, (start, part) in clean.items():
+        if now and rel in names:
+            # Something may still write here while the others are under review.
+            before[rel], now[rel] = start, part
+        elif rel in rows:
+            retire(place(home, state, event, root / rel), rows[rel]["id"])
+    return scope.bundle(before), scope.bundle(now), outcome
 
 
 def retire(path, token):
@@ -331,148 +242,55 @@ def retire(path, token):
     return False
 
 
+def finish(home, state, event, root, names):
+    """These projects need no review any more."""
+    for rel in names:
+        if token := state.get("saved", {}).get(rel):
+            retire(place(home, state, event, root / rel), token)
+
+
 def resume(home, state, event, root, prefs, ttl):
-    """Use the original baseline only in the same conversation and allowed scope."""
-    folder = directory(home, state, event)
-    snap = state["baseline"]
-    grouped = "heads" in snap
+    """An isolated review continues from its start, with the original request it was made for."""
+    row = reach(home, state, event, root, prefs).get("")
+    if not row or not row["isolated"]:
+        return None
     request = None
-    candidates = sorted(folder.glob("*.json")) if grouped else [folder / (state["workspace"] + ".json")]
-    for path in candidates:
-        row = load(path)
-        if not row:
-            continue
-        if grouped:
-            name = row["name"]
-            repo = root / name
-            if (not name or ".." in repo.parts or not scope.inside(root, repo)
-                    or digest(str(repo)) != row["workspace"]
-                    or any(repo.is_relative_to(p) or Path(p).is_relative_to(repo) for p in (home, *prefs["exclude"]))):
-                continue
-        else:
-            repo = root
-        if row["isolated"] != scope.isolated(state["provider"], repo, prefs):
-            continue
-        try:
-            if repo.resolve() != repo:
-                continue
-        except (OSError, RuntimeError):
-            continue
-        if row["isolated"]:
-            if grouped:
-                state["needs_request"] = True
-                continue
-            state["original_request"] = row.get("original", row["request"])
-            if state["prompt"] != state["original_request"]:
-                saved = read(private_request(home, row["id"]), {})
-                if (not saved or row["preferences"] != state["preferences"]
-                        or not 0 <= time.time() - saved["created"] < ttl
-                        or digest(saved["text"]) != row["request"]):
-                    state["needs_request"] = True
-                    continue
-                request = saved
-                if row.get("needs_answer") and event.prompt.strip():
-                    # Only an actual decision request calls for more user context.
-                    # Keep the original text, its age and the normal size limit.
-                    request = dict(saved, text=saved["text"] + "\n\nUser follow-up to the clarification request\n"
-                                   + event.prompt)
-                    state["answered"] = True
-        original = row["baseline"]
-        if grouped:
-            merged = replace_part(snap, name, original)
-            if merged is None:
-                continue
-            snap = merged
-            state["checkouts"] = len(snap["heads"])
-        else:
-            snap = original
-        # This suppresses a repeated request only. The original baseline and
-        # pending ID still govern review, revert and deployment.
-        if row.get("asked"):
-            state.setdefault("deferred", {})[name if grouped else ""] = row["asked"]
-        state.setdefault("resumed", {})[row["workspace"]] = row["id"]
-        state["risks"] = sorted(set(state["risks"]) | set(row["risks"]))
-    state.update(baseline=snap, initial=snap["id"])
+    state["original_request"] = row.get("original", row["request"])
+    if state["prompt"] != state["original_request"]:
+        request = read(private_request(home, row["id"]), {})
+        if (not request or row["preferences"] != state["preferences"]
+                or not 0 <= time.time() - request["created"] < ttl
+                or digest(request["text"]) != row["request"]):
+            state["needs_request"] = True
+            return None
+        if row.get("needs_answer") and event.prompt.strip():
+            # Only an actual decision request calls for more user context.
+            # Keep the original text, its age and the normal size limit.
+            request = dict(request, text=request["text"] + "\n\nUser follow-up to the clarification request\n"
+                           + event.prompt)
+            state["answered"] = True
+    state["baseline"] = scope.bundle({"": row["baseline"]})
+    state.update(resumed=[""], saved={"": row["id"]})
+    state["risks"] = sorted(set(state["risks"]) | set(row["risks"]))
     return request
 
 
-def replace_part(snap, name, original):
-    """Start one checkout from an earlier fingerprint, or None if it cannot fit.
+def announce(home, state, event, releases=()):
+    """One line when the outstanding set changes. Repeating it on every reply is noise.
 
-    A flat file map cannot represent two different starting fingerprints for
-    one path. Leave overlapping entries for a separate turn instead.
+    A removed checkout has nothing to continue. Its record only waits in case it returns.
     """
-    if (len(snap["heads"]) >= 12 and name not in snap["heads"]
-            or any(name.startswith(other + "/") or other.startswith(name + "/") for other in snap["heads"])):
-        return None
-    prefix = name + "/"
-    files = {k:v for k,v in snap["files"].items() if not k.startswith(prefix)}
-    if len(files) + len(original["files"]) > workspace.MAX_FILES:
-        return None
-    files.update((prefix+k, v) for k,v in original["files"].items())
-    return scope.grouped(files, {**snap["heads"], name:original["head"]})
-
-
-def recall(home, state, event, root, prefs, session_path):
-    """An explicit retry also covers changes noticed earlier. They stay noticed until it passes."""
-    snap = state["baseline"]
-    grouped = "heads" in snap
-    folder = directory(home, state, event)
-    for rel, row in noticed(session_path)["rows"].items():
-        repo = root / rel
-        key = digest(str(repo))
-        try:
-            if (grouped != bool(rel) or repo.resolve() != repo
-                    or any(repo.is_relative_to(p) or Path(p).is_relative_to(repo) for p in (home, *prefs["exclude"]))
-                    or grouped and scope.isolated(state["provider"], repo, prefs)):
-                continue
-        except (OSError, RuntimeError):
-            continue
-        if key in state.get("resumed", {}):
-            pending = load(folder / (key + ".json"))
-            if pending and pending["created"] <= row["since"]:
-                state.setdefault("recalled", []).append(rel)
-                continue  # That review already starts earlier.
-        merged = replace_part(snap, rel, row["baseline"]) if grouped else row["baseline"]
-        if merged is None:
-            continue
-        snap = merged
-        state.setdefault("recalled", []).append(rel)
-    state.update(baseline=snap, initial=snap["id"])
-
-
-def separate(state, root, now, session_path):
-    """Freeze the review scope. Work owed elsewhere stays pending under its own record."""
-    before = state["baseline"]
-    outside = before["heads"].keys() - now["heads"].keys()
-    if not outside:
+    rows = [row for _, row in rows_in(directory(home, state, event))
+            if not row["name"] or (Path.home() / row["name"]).exists()]
+    # New work under a familiar name is news. Compare the records, not the names.
+    now = sorted([*(row["id"] for row in rows), *releases])
+    if now == state.get("told", []):
         return
-    unowned = {rel for rel in outside if digest(str(root / rel)) not in owned(state)}
-    notice(session_path, root, scope.subset(before, unowned))
-    state["separate"] = sorted(outside)
-    state["elsewhere"] = sorted(outside - unowned)
-    for rel in outside:
-        state.get("resumed", {}).pop(digest(str(root / rel)), None)
-    state["baseline"] = scope.subset(before, now["heads"])
-    state["initial"] = state["baseline"]["id"]
-
-
-def finish(home, state, event, root, git, session_path):
-    if state["status"] in ("tracking", "review_requested"):
-        return
-    passed = state["status"] in ("review_reported", "unchanged", "blind_matched")
-    refresh(session_path, root, git, drop=state.get("recalled", ()) if passed else ())
-    if passed:
-        folder = directory(home, state, event)
-        for key, token in owned(state).items():
-            retire(folder / (key + ".json"), token)
-
-
-def entries(home):
-    for path in sorted((home / "pending").glob("*/*.json")):
-        row = load(path)
-        if row:
-            yield path, row
+    state["told"] = now
+    if now:
+        names = sorted({*(row["name"] or "this project" for row in rows), *releases})
+        return Notice("Assured. Review pending for " + encode(names).decode().strip()
+                      + ". It continues with the next change there or a prompt starting with [assurance retry].")
 
 
 def waive(home, token, dry):

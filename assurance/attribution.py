@@ -89,12 +89,10 @@ def enroll(state, root, roots, git, since):
     state["observed"] = [p.relative_to(root).as_posix() if p.is_relative_to(root) else "."
                          for p in roots]
     if root == Path.home().resolve():
-        snap = state["baseline"]
         for candidate in roots:
             if time.time_ns() - since > 12 * 10**9:
                 raise ValueError("snapshot time limit")
-            snap = scope.include(root, snap, candidate, git)
-        state.update(baseline=snap, initial=snap["id"], checkouts=len(snap["heads"]))
+            scope.include(state, root, candidate.relative_to(root).as_posix(), git)
 
 
 def affected(state, paths, changed_roots):

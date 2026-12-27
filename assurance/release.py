@@ -270,9 +270,19 @@ def prepare(data, handle, name):
 
 def obligations(data, row):
     """Include release scope even when a home turn has no ordinary checkout delta."""
+    from . import lifecycle
+
     roots = {row["inputs"][k] for k in ("live","candidate")}
-    keys = {digest(root) for root in roots}
-    pending = [item["id"] for _,item in continuity.entries(data) if item["workspace"] in keys]
+    git = read(data/"install.json")["git"]
+    pending = []
+    for path, item in continuity.entries(data):
+        repo = next((Path(root) for root in roots if digest(root) == item["workspace"]), None)
+        turn = repo and lifecycle.load(data/"sessions"/(path.parent.name+".json"))
+        if turn and turn["status"] == "tracking" and turn["generation"]["id"] == item.get("turn"):
+            continue  # That turn is still working. It asks for its own review when it stops.
+        # Work that changed nothing holds nobody up.
+        if repo and not workspace.same(item["baseline"], workspace.snapshot(repo, git)):
+            pending.append(item["id"])
     # Release records are atomically replaced. Don't acquire a second session
     # lock here: two independent conversations can reach this check together.
     for path in (data/"releases").glob("*.json"):
@@ -299,8 +309,8 @@ def linked_pending(data, state, row, event, git):
     for role in ("candidate","live"):
         root = Path(row["inputs"][role])
         key = digest(str(root))
-        if key == state["workspace"] or key in state.get("resumed", {}):
-            continue
+        if key == state["workspace"] or "" not in state["baseline"]["parts"] and root.is_relative_to(Path.home().resolve()):
+            continue  # This turn's own review covers it.
         pending = continuity.load(folder/(key+".json"))
         if not pending or pending["isolated"] or pending["provider"] != state["provider"]:
             continue

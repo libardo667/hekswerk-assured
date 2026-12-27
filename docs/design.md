@@ -49,16 +49,17 @@ from parent messages, project instructions, tools or malicious content.
 1. On the first user event, derive risk signals from the request and discard
    its text. Snapshot the containing Git worktree or the non-Git working
    directory. Supply the stopping rule once per baseline. A matching
-   parent pause command and response stop this turn. Save outstanding
-   baselines separately for the next turn that works in the same checkout.
+   parent pause command and response stop this turn. Before the first edit or
+   command in a checkout, save its baseline separately. The next turn that
+   works there continues from it.
    Antigravity ignores subsequent model calls within a turn.
 2. On eligible completion, check whether the turn did any work. An edit or
    a shell call not on a short list of read-only commands counts, including
-   one from a subagent. Without work no reviewer is requested. Pending
-   reviews stay listed and other visible changes are noted as having an
-   unknown writer. With work, compare the snapshot and HEAD. Identical
-   states stop here. Any visible change is potentially substantive, including
-   docs, tests, settings and stage-only changes. This conservative policy
+   one from a subagent. Without work no reviewer is requested and pending
+   reviews stay listed. With work, compare the contents of the files with the
+   baseline. Identical contents stop here, also when they were staged or
+   committed meanwhile. Any other visible change is potentially substantive,
+   including docs, tests and settings. This conservative policy
    can review generated or concurrent changes. It cannot know authorship.
 3. For changed paths sample up to 16 KiB each from the first 32 regular
    files. Match task, path and implementation signals for ownership,
@@ -177,7 +178,6 @@ adapter contract before relying on coverage.
 | baseline_incomplete | A new generation did not finish its baseline. Its predecessor cannot supply a current result |
 | unchanged | No visible difference at normal Stop |
 | review_pending | This turn did no work in a checkout that still awaits review. The original baseline is kept |
-| changes_noticed | Files changed or became unreadable during a turn without work. Writer unknown. Not pending, blocks nothing |
 | review_deferred | A review was already requested for these files and did not pass. It remains pending. No new request or pass |
 | user_input_required | The parent paused for input. Look for a separate pending review covering earlier changes |
 | review_reported | A tagged Codex child result or tagged Antigravity delivery, a linked prediction and comparison, and a parent pass report on the review target |
@@ -232,16 +232,16 @@ For a turn begun at home, scope.py takes a baseline on the first eligible
 PreToolUse event for each named Git checkout. It walks up the path to the
 nearest marker. It stores home-relative paths and original HEADs until
 closure and combines up to 12 checkouts within the file count limit.
-Checkouts that were only looked at make room for work. One that cannot be
-read during a lookup is left out and the turn continues. If a checkout
-being worked in cannot be read, the hook reports the error and saves earlier
-work as pending. Later work elsewhere starts a new baseline. Every command in
+A checkout that is only looked at needs no baseline. If a checkout
+being worked in cannot be read, the hook reports the error and the turn goes
+on. The review request names that gap. Every command in
 the unreadable checkout repeats that scan and its error.
-At the first Stop, the review covers the checkouts where this turn worked,
-by native edits, shell calls or accepted trace receipts. Outside checkouts
-with a pending record keep it. The hook keeps the starting fingerprint of
-other changed checkouts as a notice, for an explicit `[assurance retry]`.
-A notice blocks nothing. Only active pending IDs can retire on a review pass.
+At the first Stop, each checkout where this turn worked, by native edits,
+shell calls or accepted trace receipts, is compared with its own baseline.
+One that was deleted or cannot be read keeps its record and the review covers
+the rest. A checkout that a deployment depends on must be readable. Other
+checkouts with a pending record keep it. Only the records of reviewed
+checkouts can retire on a review pass.
 See [home review scope](attribution.md#home-review-scope).
 Each checkout has the ordinary byte limit. Comparisons, reviewer edits,
 reports and rechecks use the same frozen set. A changed or missing
@@ -260,48 +260,42 @@ continuation. Unobserved cancellation cannot be inferred. There is no
 background continuation mechanism.
 
 An active baseline contains relative filenames and digests. Closure
-discards that copy and may keep the final fingerprint until the next prompt. Dispatching a native review or pausing a turn
-saves a separate
-copy of the starting fingerprints, Git heads,
-eligible checkout names and risk hints. The dispatching turn keeps its
+discards that copy. The hook that runs before the first edit or command in a
+checkout saves a separate record with the starting fingerprints, Git head,
+checkout name and risk hints. Later work, reviews and
+interruptions never rewrite its baseline, so there is nothing left to save
+when a turn ends abruptly. Three things remove the record: a completed review
+on the same snapshot, contents equal to the baseline, and an explicit waiver.
+The dispatching turn keeps its
 normal repair budget. A later turn resuming those edits is read-only.
-Cancellation needs no extra checkout scan. All participating checkouts
-keep their original baseline through reviewer delivery, including those
-that were clean at dispatch or reverted temporarily.
-A new prompt can arrive before the next Stop. A change after the parent
+All participating checkouts keep their record through reviewer delivery,
+including those that were clean at dispatch or reverted temporarily.
+A change after the parent
 report also leaves work pending at Stop. The same provider, conversation and checkout can resume
 without inheriting review evidence or deployment authority. Pending
-records outlive the 24-hour turn limit. A completed review on the same
-snapshot, an exact revert or an explicit waiver clears the entry.
-Work that never reached Stop is saved the same way when the next prompt
-arrives, when the turn is cancelled or when a later scan fails. This holds
-when the interruption arrives while another tool's hook is still running.
-A prompt waits up to 15 seconds for that hook before taking its baseline.
+records outlive the 24-hour turn limit.
+A prompt waits up to 15 seconds for a running hook before taking its baseline.
 
 An agent can keep working after its turn has closed, through another Stop
 hook or a subagent that is still running. The next edit or command takes a
 new baseline before it runs, so the work is reviewed or stays pending. After
-a pause or a cancellation it only stays pending. A closed turn also keeps
-the fingerprint of the checkouts it worked in until the next prompt. A
-difference by then becomes a notice with an unknown writer. It starts no
-review, also when a background command finished in between. That proves
-neither who wrote the change nor that a paused review may continue. The
-comparison happens once. Output that lands after a later conversation turn
-without work goes unnoticed. An explicit `[assurance retry]` reviews a notice.
+a pause or a cancellation it only stays pending. Files that change after
+the turn closed, without such a call, start no review and are not reported.
+A background command that finished in between proves
+neither who wrote the change nor that a paused review may continue.
 See [pause recovery](../README.md#when-a-decision-is-needed).
 
-On a new prompt in the same workspace, preserve the original baseline of
-an unfinished native review even if the child has yet to reply. When the
-agent answers a review request without a pass, whether failed, postponed or
-incomplete, the reviewed fingerprint is recorded per checkout. The same
-fingerprint is never requested again on its own, so an agent is only sent
+When the agent answers a review request without a pass, whether failed, postponed or
+incomplete, a fingerprint of the reviewed contents is recorded per checkout. The same
+contents are never requested again on their own, so an agent is only sent
 back when there is something new to review. A review that was interrupted or
 paused before an answer is requested again after the next work there.
 Normal Stop still scans for edits and exact reverts. On home turns
 unchanged siblings already asked about stay pending outside the active review. An explicit
 `[assurance retry]` prompt prefix requests a fresh review. Requests for
 deployment review always check the complete scope. This rule does not
-apply to isolated reviews or split nested checkouts.
+apply to isolated reviews. Deployment receipts and rollouts also compare the
+index and HEAD, so a new commit needs a fresh review there.
 
 The default path discards prompt, command and output text.
 Hashes are not anonymization. No transcript is read by the product. Hosts

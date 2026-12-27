@@ -7,13 +7,16 @@ and some of what they introduced was replaced before this release.
 
 - Request a review only after work. Conversation and read-only lookups list
   pending reviews without calling a reviewer.
-- Keep unreviewed work and its original starting point when a turn is paused,
-  interrupted or followed by a new message.
+- Save where work in each project began, before the first edit or command
+  there. A pause, an interruption or a new message cannot lose it. It clears
+  when a review passes, when the files are back to how they started, or when
+  you dismiss it.
+- Save, check and clear projects separately. A deleted worktree or a project
+  that cannot be read no longer affects the review of another.
 - Request a review once for the same files. After a failed or postponed review
   the work stays pending, and the agent is sent back only when files change or
-  you ask with `[assurance retry]`.
-- Show changes nobody in the conversation is known to have made as "writer
-  unknown". They start no review and block nothing.
+  you ask with `[assurance retry]`. Staging or committing reviewed files is
+  not a change.
 - List pending reviews in `assurance status`. Dismiss one with `assurance waive ID`.
 - Optional: [observe a checkout](docs/attribution.md) from turns started at home.
 - Optional: [ask for a review before deployment](docs/deployment.md), or
@@ -25,6 +28,8 @@ and some of what they introduced was replaced before this release.
   review's result. Development builds then asked for the same review again.
 - Identify a project by its path alone. Development builds stopped reviewing
   after `git init` during a turn or when a worktree was recreated.
+- Remove the notices about changes with an unknown writer that development
+  builds showed. They needed no action and nothing could be done with them.
 
 Upgrading from 0.2
 
@@ -36,8 +41,13 @@ Known limits
 
 - Many harmless lookups still count as work, such as `git branch` or a search
   pattern with parentheses. They can request a review of pending or changed files.
-- Edits through MCP tools appear with an unknown writer and are not reviewed.
-- Background output that lands after a later turn without work goes unnoticed.
+- Changes are only reviewed in a project where this conversation edited or ran
+  a command. Edits through MCP tools do not count, and neither do files that a
+  background command writes after its turn ended. Nothing reports them.
+- If someone else changes a project while your agent works in it, their
+  changes appear in your agent's review.
+- The record of a deleted worktree stays in `assurance status` until you
+  dismiss it. It continues if the worktree comes back.
 - In a checkout that is too large to read, every command repeats the scan and its error.
 - The rollout check cannot see files Git ignores. It refuses checkouts whose
   line endings Git converts.

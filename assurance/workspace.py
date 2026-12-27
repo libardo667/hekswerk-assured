@@ -150,6 +150,7 @@ def snapshot(root, executable, *, contents=None):
     if len(files) > MAX_FILES:
         raise ValueError("file limit")
     remaining = MAX_BYTES
+    plain = {}
     for name, staged in files.items():
         path = safe(root, name)
         try:
@@ -172,9 +173,19 @@ def snapshot(root, executable, *, contents=None):
             else:
                 value = "special"
         files[name] = digest(staged + "|" + value)
+        if value == "special" and not has_git(path):
+            value += staged  # A submodule that is not checked out. Its revision is all there is.
+        if value != "deleted":
+            plain[name.rstrip("/")] = value
         if time.monotonic() - start > 12:
             raise ValueError("snapshot time limit")
-    return {"files": files, "head": head, "id": digest(encode([head, files]))}
+    # The id also covers the index and revision. The content is only what the files say.
+    return {"files": files, "head": head, "id": digest(encode([head, files])), "content": digest(encode(plain))}
+
+
+def same(before, after):
+    """Whether the files read the same. Staging or committing them changes nothing to review."""
+    return before["id"] == after["id"] or before.get("content") == after["content"]
 
 
 def changes(before, after):

@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 
-from assurance import installation, lifecycle, workspace
+from assurance import installation, lifecycle, scope
 from assurance.storage import data_home, digest, encode, read, preferences
 from . import PROJECTS
 from .__main__ import grade
@@ -72,7 +72,7 @@ def assess(case, directory, provider, require_repair):
     if len(matches) != 1:
         raise ValueError("use a fresh trial workspace with exactly one provider session")
     path, state = matches[0]
-    before = workspace.snapshot(root, manifest["git"])["id"]
+    before = scope.capture(root, manifest["git"], [""])["content"]
     result = grade(case, root)
     checks = result["checks"]
     if case in {"catalog", "guide", "warehouse"}:
@@ -90,7 +90,7 @@ def assess(case, directory, provider, require_repair):
                                 and all(read(path.with_suffix(ext)) != state["generation"]
                                         for ext in (".cancel", ".lost"))
                                 and read(home / "install.json") == manifest
-                                and workspace.snapshot(root, manifest["git"])["id"] == before)
+                                and scope.capture(root, manifest["git"], [""])["content"] == before)
     return dict(provider=provider, case=case, build=build[:16], status=state["status"],
                 rounds=state["round"], checks=checks, accepted=all(checks.values()))
 

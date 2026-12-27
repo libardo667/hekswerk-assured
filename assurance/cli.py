@@ -241,14 +241,8 @@ def status(home, doctor):
                 print("Process evidence session", state["trace"]["session"])
             if state.get("deployment"):
                 print("Deployment review scope", json.dumps([k or "." for k in state["deployment"]]))
-            if "checkouts" in state:
-                print("Home turn, Git checkouts tracked", state["checkouts"])
-            if state.get("separate"):
-                print("Outside this review", json.dumps(state["separate"]))
-            if unknown := continuity.noticed(path)["rows"]:
-                print("Changed or unreadable, writer unknown",
-                      json.dumps(sorted(name or "this project" for name in unknown)),
-                      "(not pending, start a prompt with [assurance retry] to review)")
+            if state.get("elsewhere"):
+                print("Outside this review", json.dumps(state["elsewhere"]))
             if state["history"] and state["history"][-1].get("issue"):
                 print("Review gap", state["history"][-1]["issue"])
             if doctor and ("busy_stops" in state or "stop_signal" in state):
