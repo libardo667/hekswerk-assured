@@ -22,6 +22,21 @@ def remember_roots(state, root):
             roots[rel] = identity(root / rel)
 
 
+def adopt(state, root):
+    """Fit a record from 0.2, which never bound its baseline to a directory.
+
+    An open turn keeps its baseline. A requested review had already replaced
+    the original with the reviewed files, so it leaves nothing to carry over.
+    """
+    if state and "baseline" in state and "locations" not in state:
+        try:
+            if state["history"]:
+                raise ValueError("original baseline replaced")
+            remember_roots(state, root)
+        except (OSError, ValueError):
+            del state["baseline"]
+
+
 def owned(state):
     """Pending IDs owned by this turn, including work first dispatched here."""
     return {**state.get("resumed", {}), **state.get("inflight", {})}

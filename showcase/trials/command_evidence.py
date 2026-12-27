@@ -6,11 +6,11 @@ import sys
 import tempfile
 
 archive = Path(__file__).resolve().parents[2] / 'dist' / 'assurance.pyz'
-expected = 'bf2ff49e19bc6df5f14743020716063d13d9c745c3ddf1e816fbec835ef583f2'
+expected = '53ea73856845fef532c627c4875defa2b533ea6d41d522a56b5db3107d78512d'
 actual = hashlib.sha256(archive.read_bytes()).hexdigest()
 if actual != expected:
-    raise ValueError(f'Use the frozen 0.3.0.dev13 build. Expected {expected}, got {actual}')
-print('Verified 0.3.0.dev13 SHA-256', actual)
+    raise ValueError(f'Use the frozen 0.3.0 build. Expected {expected}, got {actual}')
+print('Verified 0.3.0 SHA-256', actual)
 sys.path.insert(0, str(archive))
 from assurance import continuity, lifecycle
 from assurance.events import Event

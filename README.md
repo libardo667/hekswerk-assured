@@ -45,6 +45,27 @@ The host and agents control delegation and execution. A passing record
 cannot establish that the experiment measured the right thing. See the
 [combined evaluation](evaluation/README.md#require-installation-and-demonstrated-behavior-together).
 
+## Project status
+
+This is early software by one developer, and that includes this version.
+It has had little use outside the author's own machine. Most tests simulate the
+clients' events. On macOS and Windows no real client session has been tried.
+Expect rough edges and keep your usual checks. Deployment guards and rollouts
+are off until you configure them.
+
+Reports from other setups are the most useful contribution right now.
+
+- Did it block something it should have allowed?
+- Did it miss work it should have reviewed, or ask for reviews you didn't need?
+- Did a review catch a real mistake? That is worth knowing too.
+
+[Open a report](https://github.com/libardo667/hekswerk-assured/issues/new/choose).
+Issues are public. `assurance status` and `assurance doctor` print full paths
+and project names, so copy only the lines that matter.
+
+To stop using it, `assurance disable` pauses every review, `assurance rollback`
+returns to the previous installation and `assurance uninstall` removes the hooks.
+
 ## Install
 
 Install once per user. No repository setup, daemon, separate API
@@ -129,7 +150,7 @@ precedence, permission limits, context inheritance and host diagnostics.
 
 ## Starting from home
 
-**0.3.0 development preview.** With `assurance observe "$HOME/projects/example"`,
+**New in 0.3.0.** With `assurance observe "$HOME/projects/example"`,
 all clients sharing this installation include that checkout automatically
 on home turns. This catches edits hidden behind scripts. Reviews involving
 observed changes are read-only and show which turns requested edits.
@@ -186,7 +207,7 @@ even when they started at home. Pending preflights expire after 24 hours.
 A prior conditional instruction can still apply to that scope.
 The agent must check your authorization and respect later changes.
 
-In the 0.3 preview, opt in the Git checkout that actually goes live.
+Since 0.3.0 you can opt in the Git checkout that actually goes live.
 
 ```sh
 assurance guard "$HOME/projects/live" --script deploy/install_worker.py --service example-city
@@ -342,7 +363,7 @@ Developed privately since 19 December 2026. Private history was squashed on
 publication. The trial records predate the public repository.
 See the [changelog](CHANGELOG.md) and [release artifacts](https://github.com/libardo667/hekswerk-assured/releases).
 
-The current source builds **0.3.0.dev13**. See the [isolated review guide](docs/isolated-review.md)
+The current source builds **0.3.0**. See the [isolated review guide](docs/isolated-review.md)
 for its prerequisites, data handling and separate trials. The table below
 describes the default path. The [archived trials](showcase/trials/verification.md)
 used 0.1.5.
@@ -354,12 +375,12 @@ used 0.1.5.
 | Codex CLI 0.179.0 | Native discovery, packaged replays and a trusted Stop continuation that triggered delegation during [whole-release review](docs/results.md#codex-whole-release-review). New commands require approval |
 | Claude Code 2.1.357 and 2.1.358 | Linux event captures and packaged hook replays. The original model trials predate this adapter. See [Claude Code](docs/claude.md) |
 | Antigravity CLI 1.6.0 and 1.6.1 | Native configuration validation, role-filter probe and live 1.6.1 completion with a reviewer message and post-review check. See [live results](docs/results.md) |
-| macOS, Windows | Hosted OS tests use simulated agent events. Live client discovery, native trust and model behavior remain unverified on these systems. Use default command shells. Custom PowerShell hooks may require different quoting |
+| macOS, Windows | Hosted OS tests use simulated agent events. Live client discovery, native trust and model behavior remain unverified on these systems. Recovery after a killed rollout launcher is not tested on Windows. Use default command shells. Custom PowerShell hooks may require different quoting |
 | Other clients, cloud and remote workers | Outside the tested surface. Agent Plugins 1.1 uses different event shapes and capabilities |
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.3.0.dev13 SHA-256 is `bf2ff49e19bc6df5f14743020716063d13d9c745c3ddf1e816fbec835ef583f2`.
+0.3.0 SHA-256 is `53ea73856845fef532c627c4875defa2b533ea6d41d522a56b5db3107d78512d`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

@@ -1,6 +1,42 @@
 # Changelog
 
-## 0.3.0.dev13 · Unreleased
+## 0.3.0 · 27 December 2026
+
+The changes since 0.2.2 in short. The development builds below give details,
+and some of what they introduced was replaced before this release.
+
+- Request a review only after work. Conversation and read-only lookups list
+  pending reviews without calling a reviewer.
+- Keep unreviewed work and its original starting point when a turn is paused,
+  interrupted or followed by a new message.
+- Show changes nobody in the conversation is known to have made as "writer
+  unknown". They start no review and block nothing.
+- List pending reviews in `assurance status`. Dismiss one with `assurance waive ID`.
+- Optional: [observe a checkout](docs/attribution.md) from turns started at home.
+- Optional: [ask for a review before deployment](docs/deployment.md), or
+  [review a complete rollout](docs/rollouts.md) between two linked worktrees.
+- Fix hooks on Windows that failed when another hook held a lock or was
+  reading the same record.
+
+Upgrading from 0.2
+
+- Finish a review in progress first. 0.2 did not save what 0.3 needs to carry
+  it over. A turn that is still open continues under the new version.
+- Approve the changed hooks in Codex and start new sessions in every client.
+
+Known limits
+
+- After you postpone a review, each later command in that checkout that is not
+  known to be read-only requests it again.
+- Edits through MCP tools appear with an unknown writer and are not reviewed.
+- Background output that lands after a later turn without work goes unnoticed.
+- In a checkout that is too large to read, every command repeats the scan and its error.
+- The rollout check cannot see files Git ignores. It refuses checkouts whose
+  line endings Git converts.
+- A guard can refuse a harmless script that mentions `systemctl` and contains
+  a quote it cannot parse.
+
+## 0.3.0.dev13 · Development build
 
 - Recognize a taken lock on Windows. Hooks now wait for each other there, and
   `assurance deployment status` works during a rollout.
@@ -10,7 +46,7 @@
   configured deployment from another folder can request its review on Windows.
 - Run the hosted tests in three parts on each system.
 
-## 0.3.0.dev12 · Unreleased
+## 0.3.0.dev12 · Development build
 
 - Request a review only after work. Conversation and read-only lookups keep
   pending reviews listed without calling a reviewer. An edit, or a command
@@ -37,7 +73,7 @@
   recognized. The rollout still refuses any visible change to either checkout.
 - Stop unrelated pending work in the same conversation from blocking a rollout.
 
-## 0.3.0.dev11 · Unreleased
+## 0.3.0.dev11 · Development build
 
 - Hold a linked rollout while another conversation has an open release
   review for either checkout, including preflights started at home. Keep
@@ -49,7 +85,7 @@
   after 24 hours and limit staged payloads to 2 GiB across conversations.
   Keep active and recovery exports until the rollout is settled.
 
-## 0.3.0.dev10 · Unreleased
+## 0.3.0.dev10 · Development build
 
 - Save native edits before requesting review. A cancelled review or missing
   child result leaves the original edits pending. A linked rollout waits
@@ -59,7 +95,7 @@
 - Recognize live Git updates through literal shell directory changes,
   including conditional `cd`, Bash directory stacks and `env --chdir`.
 
-## 0.3.0.dev9 · Unreleased
+## 0.3.0.dev9 · Development build
 
 - Keep failed native reviews pending without dispatching a reviewer for
   every unrelated reply. A changed snapshot or a prompt starting with
@@ -67,7 +103,7 @@
 - Preserve outstanding edits when a new prompt in the same workspace
   interrupts a review before the reviewer replies.
 
-## 0.3.0.dev8 · Unreleased
+## 0.3.0.dev8 · Development build
 
 - Recognize live checkout updates through Git global options and nested
   shell commands that inherit a changed directory.
@@ -76,7 +112,7 @@
 - Preserve the original baseline when concurrent edits invalidate a
   review, including a new prompt before the final Stop.
 
-## 0.3.0.dev7 · Unreleased
+## 0.3.0.dev7 · Development build
 
 - Separate home reviews from unrelated reference checkouts, preserving
   their original pending work. Use accepted trace receipts to include
@@ -84,7 +120,7 @@
 - Keep live Git updates guarded across subshells and pipelines and route
   exact legacy installers with fixed arguments to their own checkout.
 
-## 0.3.0.dev6 · Unreleased
+## 0.3.0.dev6 · Development build
 
 - Add [release profiles](docs/rollouts.md) for committed fast-forwards
   between linked worktrees. Preflight stages verified files before any
@@ -95,25 +131,25 @@
   running local user services on the verified original revision. Carry
   paused changes into the linked review and recognize home-relative Git paths.
 
-## 0.3.0.dev5 · Unreleased
+## 0.3.0.dev5 · Development build
 
 - Allow simple `sed -n` print ranges when inspecting guarded scripts.
   Tell agents when a blocked call requested review. Ambiguous calls stay
   blocked without scheduling a review of an arbitrary checkout.
 
-## 0.3.0.dev4 · Unreleased
+## 0.3.0.dev4 · Development build
 
 - Add optional deployment review for configured scripts, systemd services
   and literal commands in Claude Code, Codex CLI and Antigravity CLI.
 - Check the reviewed checkout again before a retry. The agent still
   needs deployment authorization. See the [limits](docs/deployment.md).
 
-## 0.3.0.dev3 · Unreleased
+## 0.3.0.dev3 · Development build
 
 - Carry the 0.2.3 pause changes into observed checkouts. Each new turn
   still requires fresh trace handles and receipts.
 
-## 0.3.0.dev2 · Unreleased
+## 0.3.0.dev2 · Development build
 
 - Add optional Linux process tracing to observed checkouts. The agent can
   launch an authorized script with a turn handle. A matching tool result
@@ -121,7 +157,7 @@
 - Keep concurrent contributions visible. Ordinary observation still works
   without tracing. See the [usage and privacy notes](docs/attribution.md).
 
-## 0.3.0.dev1 · Unreleased
+## 0.3.0.dev1 · Development build
 
 - Opt individual Git checkouts into home-turn snapshots with `assurance observe`.
   Remove them with `assurance unobserve`.
@@ -130,7 +166,7 @@
   [attribution guide](docs/attribution.md) for disclosure and coverage limits.
 - Add a separate Linux experiment for tracing writes by disposable workers.
 
-## 0.2.3 · Unreleased
+## 0.2.3 · Not published separately, included in 0.3.0
 
 - A pause for user input keeps the earlier changes available for review
   when the conversation resumes, including moves between home and an

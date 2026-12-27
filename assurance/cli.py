@@ -14,7 +14,7 @@ from . import measurement
 from .policy import ROUNDS
 from .storage import atomic, data_home, encode, locked, preferences, read, remove
 
-VERSION = "0.3.0.dev13"
+VERSION = "0.3.0"
 
 
 def parser():

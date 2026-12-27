@@ -412,6 +412,42 @@ class Activity(unittest.TestCase):
                 if end == "output":
                     self.assertIn("writer unknown", answer.text)
 
+    def test_records_from_0_2_never_break_the_next_events(self):
+        """An upgrade meets whatever 0.2.2 left behind. These are all the fields it saved."""
+        from assurance.storage import atomic, digest, encode
+        fields = set("""base_head baseline build generation history initial invocation last policy preferences previous
+                     prompt provider risks round specialists started status token turn updated workspace""".split())
+        for cwd in (self.mine, self.home):
+            for stage in ("open", "reviewing", "closed"):
+                for then in ("prompt", "tool", "stop"):
+                    for p in self.clients():
+                        with self.subTest(client=p, stage=stage, then=then, cwd=cwd.name):
+                            self.start(p, cwd=cwd, turn="old")
+                            if stage != "open":
+                                self.write(p, self.mine / "before", cwd=cwd, turn="old")
+                                self.assertIn("before", self.stop(p, cwd=cwd, turn="old"))
+                            path = next((self.data / "sessions").glob("*.json"))
+                            state = {k: v for k, v in lifecycle.load(path).items() if k in fields} | dict(build="0.2.2")
+                            if stage == "closed":
+                                state["status"] = "review_unresolved"
+                                state.pop("baseline")
+                            atomic(path, encode(dict(schema=1, state=state, checksum=digest(encode(state)))))
+                            path.with_suffix(".work").unlink(missing_ok=True)
+                            shutil.rmtree(self.data / "pending", ignore_errors=True)
+                            if then == "tool":  # Upgraded in the middle of a turn.
+                                self.write(p, self.mine / "during", cwd=cwd, turn="old")
+                                reason = self.stop(p, cwd=cwd, turn="old")
+                                if stage == "open":
+                                    self.assertIn("during", reason or "")
+                            elif then == "stop":
+                                self.quiet(self.stop(p, cwd=cwd, turn="old"))
+                            self.start(p, cwd=cwd, turn="new")
+                            self.write(p, self.mine / "after", cwd=cwd, turn="new")
+                            reason = self.stop(p, cwd=cwd, turn="new") or ""
+                            self.assertIn("after", reason)
+                            if then == "tool" and stage == "open":
+                                self.assertIn("during", reason)
+
     def test_other_changes_between_turns_are_noticed_not_reviewed(self):
         for p in self.clients():
             for cwd in (self.home, self.mine):

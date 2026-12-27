@@ -597,9 +597,14 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
                 raise
             patiently(path.replace, path.with_suffix(".damaged"))
             state = None
+        continuity.adopt(state, root)
         if works and state:
             if state["status"] not in LIVE and target is None:
                 state = reopen(state)
+            elif state["status"] == "tracking" and state.get("build") != build and "baseline" in state and not state["history"]:
+                # Upgraded in the middle of a turn, perhaps by this very agent. No review is at stake yet.
+                state["build"] = build
+                save(path, state)
             if state["status"] in LIVE:
                 atomic(work, encode(generation))
         reason = None
@@ -621,12 +626,12 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
         if state and work.exists():
             state["worked"] = True
         if event.kind == "start":
-            if state and state["status"] == "tracking" and state.get("worked") and not state["history"]:
+            if baseline and state["status"] == "tracking" and state.get("worked") and not state["history"]:
                 # The previous turn ended without a Stop. Its edits are still owed a review.
                 continuity.clear_reverts(continuity.suspend(home, state, event, root, baseline, path),
                                          git, release.landed(home, state))
             # Older builds only saved the obligation on prompt replacement.
-            if (state and state["status"] == "review_requested" and not state.get("isolated")
+            if (baseline and state["status"] == "review_requested" and not state.get("isolated")
                     and "inflight" not in state):
                 continuity.reserve(home, state, event, root, continuity.restore(baseline, origin))
             if read(work) != generation:

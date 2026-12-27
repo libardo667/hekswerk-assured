@@ -6,7 +6,7 @@ guard below checks one checkout at its current revision.
 
 ## Configure the entry points
 
-Install the 0.3 preview and complete [native activation](../README.md#install).
+Install 0.3.0 or newer and complete [native activation](../README.md#install).
 Choose an existing, non-excluded Git checkout under your home directory.
 Use the normal native reviewer. Isolated measurements cover selected
 effects and cannot clear this gate.

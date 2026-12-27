@@ -1,0 +1,60 @@
+name: Something went wrong
+description: A wrong block, a missed or repeated review, an error, or anything confusing
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. Rough notes are fine. **Issues are public.** Leave out private code, prompts, folder paths, project names and keys. `assurance status` and `assurance doctor` print full paths, so copy only the lines that matter.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of problem is it?
+      options:
+        - It blocked something it should have allowed
+        - It missed work it should have reviewed
+        - It asked for a review that was not needed
+        - A review was wrong, or got stuck
+        - Installation, upgrade, rollback or removal
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: client
+    attributes:
+      label: Client
+      multiple: true
+      options:
+        - Claude Code
+        - Codex CLI
+        - Antigravity CLI
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Linux
+        - macOS
+        - Windows
+        - Windows with WSL
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `assurance --version`. The client's own version helps too.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps or messages that help reproduce it
+      description: Replace private paths and names with made-up ones.
