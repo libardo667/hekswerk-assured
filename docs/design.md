@@ -241,7 +241,10 @@ shell calls or accepted trace receipts, is compared with its own baseline.
 One that was deleted or cannot be read keeps its record and the review covers
 the rest. A checkout that a deployment depends on must be readable. Other
 checkouts with a pending record keep it. Only the records of reviewed
-checkouts can retire on a review pass.
+checkouts can retire on a review pass. If a call names several checkouts,
+each gets its own baseline even when another cannot be read. Work in a further
+checkout during an open review gets a pending record and leaves the frozen
+scope alone. That happens outside the session lock, so it cannot delay evidence.
 See [home review scope](attribution.md#home-review-scope).
 Each checkout has the ordinary byte limit. Comparisons, reviewer edits,
 reports and rechecks use the same frozen set. A changed or missing

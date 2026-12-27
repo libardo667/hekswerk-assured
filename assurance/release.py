@@ -275,7 +275,7 @@ def obligations(data, row):
     roots = {row["inputs"][k] for k in ("live","candidate")}
     git = read(data/"install.json")["git"]
     pending = []
-    for _, item in continuity.entries(data):
+    for _, item in continuity.entries(data, roots):
         repo = next((Path(root) for root in roots if digest(root) == item["workspace"]), None)
         turn = repo and "session" in item and lifecycle.load(data/"sessions"/item["session"])
         if turn and turn["status"] == "tracking" and turn["generation"]["id"] == item.get("turn"):

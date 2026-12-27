@@ -225,17 +225,34 @@ def isolated(provider, root, prefs):
     return provider in ("codex", "antigravity") and digest(str(root)) in prefs.get("isolated", {})
 
 
-def extend(state, base, git, event, data, prefs):
-    """Take a baseline of each checkout this call may change, before it runs."""
+def visit(state, base, event, data, prefs, action):
+    """Act on each checkout this call may change, before it runs.
+
+    One that fails is reported after the others had their turn.
+    """
+    error = None
     if event.inspection:
         return
     # An editor names its file. The shell's directory is then only a reference.
     for root in repositories(base, event, event.targets if event.edits else (event.cwd, *event.targets)):
-        if not any(root.is_relative_to(p) or Path(p).is_relative_to(root) for p in [data, *prefs["exclude"]]):
+        if any(root.is_relative_to(p) or Path(p).is_relative_to(root) for p in [data, *prefs["exclude"]]):
+            continue
+        try:
             if isolated(state["provider"], root, prefs):
                 raise ValueError("start isolated review inside the repository")
-            include(state, base, root.relative_to(base).as_posix(), git)
-            work_in(state, root.relative_to(base).as_posix())
+            action(root.relative_to(base).as_posix())
+        except (OSError, ValueError, RuntimeError) as problem:
+            error = error or problem
+    if error:
+        raise error
+
+
+def extend(state, base, git, event, data, prefs):
+    """Take a baseline of each checkout this call may change."""
+    def add(rel):
+        include(state, base, rel, git)
+        work_in(state, rel)
+    visit(state, base, event, data, prefs, add)
 
 
 def include(state, base, rel, git):

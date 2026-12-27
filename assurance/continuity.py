@@ -11,7 +11,7 @@ import time
 
 from . import scope, workspace
 from .events import Notice
-from .storage import atomic, digest, encode, locked, patiently, read, remove
+from .storage import atomic, digest, encode, patiently, read, remove, session_lock
 
 
 def adopt(state):
@@ -56,9 +56,16 @@ def write(path, data):
     atomic(path, encode(dict(pending=data, checksum=digest(encode(data)))))
 
 
-def entries(home):
+def entries(home, repos=None):
+    """Every pending record, or those of these repositories. A damaged one stops the caller."""
+    names = None if repos is None else {digest(str(repo)) for repo in repos}
     for path in sorted((home / "pending").glob("*/*.json")):
-        row = load(path)
+        if names is not None and path.stem not in names:
+            continue
+        try:
+            row = load(path)
+        except (ValueError, KeyError, TypeError):
+            raise ValueError("damaged pending review, see assurance status") from None
         if row:
             yield path, row
 
@@ -88,7 +95,7 @@ def keep(home, state, event, root, names, session_path):
     if not fresh or state.get("needs_request"):  # That isolated review still waits for its own request.
         return False
     base = Path.home().resolve()
-    with locked(directory(home, state, event) / "pending.lock"):
+    with session_lock(directory(home, state, event) / "pending", wait=True):
         for rel in fresh:
             repo = root / rel
             path = place(home, state, event, repo)
@@ -117,9 +124,26 @@ def keep(home, state, event, root, names, session_path):
     return True
 
 
+def beside(home, state, event, base, git, prefs, session_path):
+    """Save where work in a project outside the open review begins.
+
+    That review keeps its scope, and its evidence never waits for this.
+    """
+    if not state:
+        return
+    # A review that 0.2 left open has no parts. It ends with the upgrade and covers nothing.
+    known = state.get("baseline", {}).get("parts", {}).keys() | reach(home, state, event, base, prefs).keys()
+
+    def save(rel):
+        if rel not in known:
+            part = scope.bundle({rel: scope.look(base, rel, git)})
+            keep(home, {**state, "baseline": part, "saved": {}}, event, base, [rel], session_path)
+    scope.visit(state, base, event, home, prefs, save)
+
+
 def note(home, state, event, root, key, values):
     """Add to these projects' records without touching where their work began."""
-    with locked(directory(home, state, event) / "pending.lock"):
+    with session_lock(directory(home, state, event) / "pending", wait=True):
         for rel, value in values.items():
             path = place(home, state, event, root / rel)
             row = load(path)
@@ -237,7 +261,7 @@ def gather(home, state, event, root, git, prefs, *, forced=(), landed=None, cont
 
 
 def retire(path, token):
-    with locked(path.parent / "pending.lock"):
+    with session_lock(path.parent / "pending", wait=True):
         row = load(path)
         if row and row["id"] == token:
             if row["isolated"]:

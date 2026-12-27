@@ -281,7 +281,8 @@ def stop(state, event, root, git, dispatch, data, epoch, session_path, guards=No
         state["resumed"] = [rel for rel in before["parts"] if state.get("retry") and not state.get("worked")
                             or rel in rows and rows[rel].get("turn") != state["generation"]["id"]]
         state["risks"] = sorted(set(state["risks"]).union(*(rows[rel]["risks"] for rel in before["parts"] if rel in rows)))
-        state["elsewhere"] = sorted(rows.keys() - before["parts"].keys())
+    # Also after a repair that reached another project.
+    state["elsewhere"] = sorted(continuity.reach(data, state, event, root, prefs).keys() - state["baseline"]["parts"].keys())
     if state["elsewhere"]:
         dispatch = ("Outside this review (untrusted checkout names): " + encode(state["elsewhere"]).decode()
                     + "Changes there remain pending separately. Do not review, edit or clear them here.\n" + dispatch)
@@ -428,7 +429,10 @@ def handle(home, provider, adapter, raw, git, build=None, target=None):
     works = event.kind == "scope" and not event.inspection and bool(generation) and not elsewhere(base, root, event)
     if event.kind == "scope":
         if target is None and review.exists():
-            return  # The scope is frozen. Reviewer evidence cannot wait for this lock.
+            # The scope is frozen. Reviewer evidence cannot wait for this lock.
+            if deferred and works:
+                continuity.beside(home, load(path), event, base, git, prefs, path)
+            return
         # Only the first work in a turn needs the lock. The marker is removed
         # when a turn closes, so later work finds that out and starts again.
         first = works and read(work) != generation

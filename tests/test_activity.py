@@ -1,6 +1,8 @@
 """Reviews follow work. Conversation keeps outstanding work listed without dispatching a reviewer."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stdout
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -8,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -437,29 +440,38 @@ class Activity(unittest.TestCase):
     HANDBACK = ('<agent-message from="a1b2">\n[Subagent hand-back] The text below is the final report of a subagent '
                 'this session delegated to. The report follows:\n  assured-review-{0} final\n</agent-message>')
 
-    def answer(self, p, reason, outcome, **kw):
-        """Finish a round. Silence and a pass without evidence are answers too."""
+    def report(self, p, reason, delivered=True, **kw):
+        """The reviewer hands in its answer, or only appears to."""
         token = reason.split("]")[0].split()[-1]
         final = f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]'
-        if outcome == "silence":
-            return self.quiet(self.stop(p, stop_hook_active=True, **kw))
         if p != "antigravity":
             self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
-        elif outcome == "passed":
+        elif delivered:
             self.send(p, "PostToolUse", result="started", **kw, toolCall=dict(
                 name="invoke_subagent", args={"Subagents": [{"TypeName": antigravity.ROLE}]}))
             self.send(p, "PostToolUse", child=True, result="sent", **kw, toolCall=dict(
                 name="send_message", args={"Recipient": "s", "Message": final}))
+
+    def attest(self, p, reason, outcome, compared=True, **kw):
+        """The parent compares and records the outcome."""
+        token = reason.split("]")[0].split()[-1]
 
         def ran(command, line):
             extra = (dict(result=line) if p == "antigravity" else
                      dict(tool_response={"stdout": line} if p == "claude" else line))
             self.send(p, "PostToolUse", tool_name="Bash", tool_input={"command": command}, **extra, **kw)
 
-        if outcome == "passed":
+        if compared:
             ran("./compare assured-check-" + token, f'assured-check-{token} [["a",1,1,1],["b",0,0,1]]')
-        line = f"assured-{token} " + ("checked passed" if outcome in ("passed", "unsupported") else "unresolved " + outcome)
-        ran("echo " + line, line)
+        ran(f"echo assured-{token} {outcome}", f"assured-{token} {outcome}")
+
+    def answer(self, p, reason, outcome, **kw):
+        """Finish a round. Silence and a pass without evidence are answers too."""
+        if outcome != "silence":
+            passed = outcome == "passed"
+            self.report(p, reason, delivered=passed, **kw)
+            self.attest(p, reason, "checked passed" if outcome in ("passed", "unsupported") else "unresolved " + outcome,
+                        compared=passed, **kw)
         again = self.stop(p, stop_hook_active=True, **kw)
         if outcome == "unsupported" and p != "antigravity":
             self.assertIn("Pass rejected", again)  # The one chance to add evidence.
@@ -616,6 +628,99 @@ class Activity(unittest.TestCase):
                     self.start(p, turn="later")
                     self.write(p, self.peer / "later", turn="later")
                     self.assertIn("peer/edit", self.stop(p, turn="later") or "")
+
+    def test_one_unreadable_project_never_hides_work_named_beside_it(self):
+        """The order in which a command names its projects must not matter."""
+        third = self.home / "third"
+        self.run_git(self.home, "init", "-q", str(third))
+        for order in itertools.permutations((self.mine, self.peer, third)):
+            for p in self.clients():
+                with self.subTest(client=p, order=[r.name for r in order]):
+                    for item in third.glob("*.txt"):
+                        item.unlink()
+                    config = self.peer / ".git" / "config"
+                    good = config.read_text()
+                    self.start(p)
+                    config.write_text("[broken")
+                    try:
+                        with self.assertRaisesRegex(ValueError, "Git inventory failed"):
+                            self.bash(p, "tool " + shlex.join(map(str, order)))
+                        for root in order:
+                            (root / "made.txt").touch()
+                        reason = self.stop(p) or ""
+                    finally:
+                        config.write_text(good)
+                    self.assertIn("mine/made.txt", reason)
+                    self.assertIn("third/made.txt", reason)
+                    self.assertIn("could not be read before work there", reason)
+
+    def test_work_elsewhere_during_a_review_stays_pending(self):
+        """The open review keeps its scope. The other project gets its own record."""
+        for p in self.clients():
+            for how in ("edit", "command", "subagent"):
+                for outcome in ("passed", "failed"):
+                    with self.subTest(client=p, how=how, outcome=outcome):
+                        shutil.rmtree(self.data, ignore_errors=True)
+                        for item in (*self.mine.glob("*.py"), *self.peer.glob("*.py")):
+                            item.unlink()
+                        self.start(p)
+                        self.write(p, self.mine / "api.py")
+                        reason = self.stop(p)
+                        if how == "command":
+                            self.bash(p, "make -C peer")
+                            (self.peer / "caller.py").touch()
+                        else:
+                            self.write(p, self.peer / "caller.py", child=how == "subagent")
+                        self.write(p, self.peer / "second.py")  # The first start stays.
+                        self.answer(p, reason, outcome)
+                        self.assertEqual(self.pending(), {"peer"} if outcome == "passed" else {"mine", "peer"})
+                        self.start(p, turn="next")
+                        self.write(p, self.peer / "next.py", turn="next")
+                        again = self.stop(p, turn="next") or ""
+                        for name in ("caller", "second", "next"):
+                            self.assertIn(f"peer/{name}.py", again)
+                        self.assertNotIn("mine/api.py", again)
+
+    def test_two_hooks_can_save_work_at_the_same_moment(self):
+        from assurance.storage import locked
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertTrue(self.stop(p))
+            [folder] = (self.data / "pending").glob("*")
+            with ThreadPoolExecutor(1) as other:
+                with locked(folder / "pending.lock"):
+                    saving = other.submit(self.write, p, self.peer / "edit")
+                    time.sleep(0.2)
+                saving.result()
+            self.assertEqual(self.pending(), {"mine", "peer"})
+
+    def test_looking_or_testing_elsewhere_during_a_review_leaves_nothing_pending(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            reason = self.stop(p)
+            self.bash(p, "git -C peer log -1", child=True)
+            self.assertEqual(self.pending(), {"mine"})
+            self.bash(p, "make -C peer check", child=True)
+            self.answer(p, reason, "passed")
+            self.assertEqual(self.pending(), set())
+
+    def test_a_repair_that_reaches_another_project_names_it(self):
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            reason = self.stop(p)
+            self.assertNotIn("Outside this review", reason)
+            self.report(p, reason)
+            self.write(p, self.mine / "edit")
+            (self.mine / "edit").write_text("repaired")
+            self.write(p, self.peer / "caller")
+            self.attest(p, reason, "repaired passed")
+            again = self.stop(p, stop_hook_active=True, executionNum=1) or ""
+            self.assertIn("review 2/", again)
+            self.assertIn('Outside this review (untrusted checkout names): ["peer"]', again)
+            self.assertNotIn("peer/caller", again)
 
     def test_a_damaged_record_never_silences_a_project(self):
         for p in self.clients():

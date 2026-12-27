@@ -12,7 +12,10 @@ and some of what they introduced was replaced before this release.
   when a review passes, when the files are back to how they started, or when
   you dismiss it.
 - Save, check and clear projects separately. A deleted worktree or a project
-  that cannot be read no longer affects the review of another.
+  that cannot be read no longer affects the review of another, also when one
+  command names both.
+- Save work in another project as pending when it happens during an open
+  review. 0.2.2 lost it.
 - Request a review once for the same files. After a failed or postponed review
   the work stays pending, and the agent is sent back only when files change or
   you ask with `[assurance retry]`. Staging or committing reviewed files is
@@ -46,6 +49,10 @@ Known limits
   background command writes after its turn ended. Nothing reports them.
 - If someone else changes a project while your agent works in it, their
   changes appear in your agent's review.
+- Only the files on disk at the end of a turn are reviewed. Work committed on
+  a branch is missed if the agent switches back to the first branch before then.
+- A turn started at home covers 12 projects. Work in a thirteenth is reported
+  as an error and not reviewed.
 - The record of a deleted worktree stays in `assurance status` until you
   dismiss it. It continues if the worktree comes back.
 - In a checkout that is too large to read, every command repeats the scan and its error.

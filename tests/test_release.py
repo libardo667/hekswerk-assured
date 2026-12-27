@@ -460,6 +460,20 @@ class Release(unittest.TestCase):
         self.assertFalse(self.arm(self.review()))
         self.online()
 
+    def test_only_a_damaged_record_of_its_own_checkouts_blocks_a_release(self):
+        folder = self.h.data/"pending"/("0"*64)
+        folder.mkdir(parents=True)
+        unrelated = folder/("1"*64+".json")
+        unrelated.write_text("{")
+        self.prepare(self.start())
+        rid = self.review()
+        self.assertFalse(self.arm(rid))
+        from assurance.storage import digest
+        own = folder/(digest(str(self.live))+".json")
+        own.write_text("{")
+        self.assertIn("damaged pending review", self.cli("deployment","run",rid,ok=False))
+        self.online()
+
     def test_peer_review_in_progress_blocks_release(self):
         h = self.h
         self.start(session="peer")

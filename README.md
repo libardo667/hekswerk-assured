@@ -243,6 +243,9 @@ another request, even after you stage or commit them. Editing them, requesting a
 deployment review, or starting a prompt with `[assurance retry]` asks for
 another review. A deferred review cannot authorize deployment.
 
+- When the agent changes another project during an open review, that review
+  keeps its scope. The other project becomes pending. This applies to turns
+  started at home.
 - A conversation can move between home and an eligible Git checkout
   under home. Each project keeps its own record, so one that is deleted or
   cannot be read does not affect the others. A record belongs to the
@@ -377,7 +380,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.3.0 SHA-256 is `319e55fefa63a3d8e76d75b10e9a9fa507499bbad96667e8a0dc2ff1965e5e4d`.
+0.3.0 SHA-256 is `45fd095fffc9ed85343e4204f1312015799c2dcb251f6cdd4fb6238ce6572f5c`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture
