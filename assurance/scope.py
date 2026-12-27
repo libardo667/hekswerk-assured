@@ -264,8 +264,6 @@ def needed(state, base, snap):
     names = set(state.get("activity", ())) | set(state.get("observed", ())) | {
         rel for rel in heads if digest(str(base / rel)) in state.get("resumed", {})}
     names = closure(heads, names)
-    for rel in heads.keys() - names:
-        state["locations"].pop(rel, None)
     return subset(snap, names)
 
 

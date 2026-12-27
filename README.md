@@ -234,21 +234,22 @@ turn pauses. If you interrupt the work or its review, or the reviewer never
 replies, those edits stay pending. Cancellation itself starts no work.
 Run `assurance status` to see **Pending review** entries,
 including ones older than the ten latest sessions. Return to the same
-conversation and checkout. Conversation leaves the entry alone. The next edit
+conversation and checkout. Conversation leaves the entry alone. Unless
+that review was already answered, the next edit
 or command there leads to a fresh read-only review at Stop. A prompt starting
 with `[assurance retry]` asks for it directly. It covers the net changes since the original baseline, including commits and changes
 by other writers. Check the original request before drawing conclusions.
 
-**After a failed review**, the same files at the same revision stay
-pending without another reviewer call, even after commands that leave them
+**After a failed or postponed review**, the same files at the same revision stay
+pending without another request, even after commands that leave them
 unchanged. Editing them, requesting a guarded
 deployment review, or starting a prompt with `[assurance retry]` asks for
 another review. A deferred review cannot authorize deployment.
-Older pending records can trigger one more review.
 
 - A conversation can move between home and an eligible Git checkout
-  under home. Other projects keep their own records. Exclusions, directory
-  identity and the home inventory limits still apply. A home turn can
+  under home. Other projects keep their own records. A record belongs to the
+  path. If another folder takes its place, the review compares the files found
+  there. Exclusions and the home inventory limits still apply. A home turn can
   defer overlapping checkouts to preserve separate starting points.
   Return directly to each original checkout if needed. A new conversation or provider
   does not inherit outstanding work.
@@ -380,7 +381,7 @@ used 0.1.5.
 
 To reproduce the CI digest check, run `python3 build.py --source` followed
 by `python3 -I -S -B showcase/trials/command_evidence.py`. The expected
-0.3.0 SHA-256 is `53ea73856845fef532c627c4875defa2b533ea6d41d522a56b5db3107d78512d`.
+0.3.0 SHA-256 is `fd47e682755fd6741125d73bf7067305eacebb6810169c3548bfd287e8f536be`.
 This detects unexpected build changes. It does not authenticate a download.
 
 Run `python3 -m unittest discover -v` from source. For the complete fixture

@@ -302,8 +302,7 @@ def linked_pending(data, state, row, event, git):
         if key == state["workspace"] or key in state.get("resumed", {}):
             continue
         pending = continuity.load(folder/(key+".json"))
-        if (not pending or pending["isolated"] or pending["provider"] != state["provider"]
-                or continuity.identity(root) != pending["identity"]):
+        if not pending or pending["isolated"] or pending["provider"] != state["provider"]:
             continue
         now = workspace.snapshot(root, git)
         original = pending["baseline"]

@@ -157,4 +157,4 @@ Delta from {state["base_head"] or "baseline"} ({len(paths)} untrusted paths, pos
 {dispatch} Share only request, constraints and locations. Assign one cold read-only lead. Require tagged final assured-review-{token} and lead's plain line assured-pair-{token} [[name,expected,rival],...] per brief even if clean.{specialty}
 Reproduce findings. Reject unsupported claims. Stop on unclear ownership or unexpected edits. {repair} Compare prior effects and realistic cost. {strategy(policy)}
 {verification(state)}
-{budget}"""
+{budget} The user already has your last reply. End with a sentence or two on what this review changed or left open, without describing this procedure."""

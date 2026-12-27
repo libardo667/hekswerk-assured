@@ -363,7 +363,6 @@ def check(data, prefs, state, event, repo, root, git, ttl):
         snap, fresh = scope.include_with_snapshot(root, state["baseline"], repo, git)
         if snap is not state["baseline"]:
             state.update(baseline=snap, initial=snap["id"], checkouts=len(snap["heads"]))
-            continuity.remember_roots(state, root)
     elif root != repo:
         return False
     key = repo.relative_to(root).as_posix() if grouped else ""

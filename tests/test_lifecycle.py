@@ -249,13 +249,16 @@ class Lifecycle(unittest.TestCase):
         for expected in ('"file"', '"after"'):
             self.assertIn(expected, reason)
 
-    def test_only_a_delivered_failure_can_defer_an_identical_snapshot(self):
+    def test_an_unsupported_answer_ends_the_requests_but_never_the_debt(self):
         token = self.review()
         marker = f"assured-{token} unresolved failed"
         self.cmd("echo "+marker, marker)
         self.stop(stop_hook_active=True)
         self.start(turn="next")
-        self.assertIn('"file"', self.stop(turn="next") or "")
+        self.assertNotIsInstance(self.stop(turn="next"), str)
+        self.assertEqual(self.status()["status"], "review_deferred")
+        self.start(turn="ask", prompt="[assurance retry]")
+        self.assertIn('"file"', self.stop(turn="ask") or "")
 
     def test_failed_snapshot_rechecks_on_content_change_at_the_same_path(self):
         token = self.review()

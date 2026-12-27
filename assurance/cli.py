@@ -219,8 +219,8 @@ def status(home, doctor):
             print("Add to PATH", Path(installed["launcher"]).parent)
     for path, row in continuity.entries(home):
         label = "isolated" if row["isolated"] else "native"
-        if row.get("failed_target"):
-            label += " (failed snapshot, start a prompt with [assurance retry] to retry)"
+        if row.get("asked"):
+            label += " (already requested, continues when the files change or a prompt starts with [assurance retry])"
         print("Pending review", row["provider"], row["id"], "session", path.parent.name[:12],
               "workspace", json.dumps(row["name"] or row["workspace"][:12]), label)
     files = sorted((home / "sessions").glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)

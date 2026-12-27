@@ -19,7 +19,7 @@ ask Claude to start the reviewer explicitly when you want a review.
 
 | Native event | What the adapter does |
 |---|---|
-| `UserPromptSubmit` | Capture the starting snapshot. A message sent while Claude works repeats the same `prompt_id`. In 2.1.358 a finished background agent arrives as a new prompt starting with `<task-notification>` and a new `prompt_id`. While the turn is open, neither resets the baseline. After it has closed, a finished background command starts no review. Files changed since then get a notice with an unknown writer. Any other new message withdraws an unused launch request. |
+| `UserPromptSubmit` | Capture the starting snapshot. A message sent while Claude works repeats the same `prompt_id`. In 2.1.358 a finished background agent arrives as a new prompt starting with `<task-notification>`, or in newer sessions with `<agent-message …>` and the line `[Subagent hand-back]`, usually with a new `prompt_id`. While the turn is open, neither resets the baseline. After it has closed, a finished background command starts no review. Files changed since then get a notice with an unknown writer. Any other new message withdraws an unused launch request. |
 | `Stop` | Request continuation with `decision: block`. Show pending or unattributed changes in one `systemMessage` line without continuing. While a background subagent is running, wait. Its completion produces another Stop. Background shell commands do not delay review. |
 | `StopFailure` | An API error ended the turn. Record cancellation. |
 | `SubagentStop` | Accept the exact pending round tag from the named role or a substitute agent. |

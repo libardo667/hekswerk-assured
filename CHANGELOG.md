@@ -9,6 +9,9 @@ and some of what they introduced was replaced before this release.
   pending reviews without calling a reviewer.
 - Keep unreviewed work and its original starting point when a turn is paused,
   interrupted or followed by a new message.
+- Request a review once for the same files. After a failed or postponed review
+  the work stays pending, and the agent is sent back only when files change or
+  you ask with `[assurance retry]`.
 - Show changes nobody in the conversation is known to have made as "writer
   unknown". They start no review and block nothing.
 - List pending reviews in `assurance status`. Dismiss one with `assurance waive ID`.
@@ -17,6 +20,11 @@ and some of what they introduced was replaced before this release.
   [review a complete rollout](docs/rollouts.md) between two linked worktrees.
 - Fix hooks on Windows that failed when another hook held a lock or was
   reading the same record.
+- Keep a review open when a background reviewer in Claude Code hands back its
+  report as an agent message. Assured took that for a new request, dropped the
+  round and asked again.
+- Identify a project by its path alone. Development builds stopped reviewing
+  after `git init` during a turn or when a worktree was recreated.
 
 Upgrading from 0.2
 
@@ -26,8 +34,8 @@ Upgrading from 0.2
 
 Known limits
 
-- After you postpone a review, each later command in that checkout that is not
-  known to be read-only requests it again.
+- Many harmless lookups still count as work, such as `git branch` or a search
+  pattern with parentheses. They can request a review of pending or changed files.
 - Edits through MCP tools appear with an unknown writer and are not reviewed.
 - Background output that lands after a later turn without work goes unnoticed.
 - In a checkout that is too large to read, every command repeats the scan and its error.

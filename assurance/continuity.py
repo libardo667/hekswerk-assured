@@ -9,48 +9,22 @@ from .events import Notice
 from .storage import atomic, digest, encode, locked, read, remove
 
 
-def identity(root):
-    info = root.stat()
-    return [info.st_dev, info.st_ino, workspace.has_git(root)]
-
-
-def remember_roots(state, root):
-    """Bind the baseline to each checkout before an edit can replace it."""
-    roots = state.setdefault("locations", {})
-    for rel in state["baseline"].get("heads", {"": None}):
-        if rel not in roots:
-            roots[rel] = identity(root / rel)
-
-
-def adopt(state, root):
-    """Fit a record from 0.2, which never bound its baseline to a directory.
+def adopt(state):
+    """Fit a record from 0.2, which reviewed every visible change and never noted where a turn worked.
 
     An open turn keeps its baseline. A requested review had already replaced
     the original with the reviewed files, so it leaves nothing to carry over.
     """
-    if state and "baseline" in state and "locations" not in state:
-        try:
-            if state["history"]:
-                raise ValueError("original baseline replaced")
-            remember_roots(state, root)
-        except (OSError, ValueError):
+    if state and "baseline" in state and "activity" not in state:
+        if state["history"]:
             del state["baseline"]
+        else:
+            state.update(worked=True, activity=list(state["baseline"].get("heads", ())))
 
 
 def owned(state):
     """Pending IDs owned by this turn, including work first dispatched here."""
     return {**state.get("resumed", {}), **state.get("inflight", {})}
-
-
-def intact(state, root):
-    """An empty replacement checkout must never count as a revert."""
-    if not owned(state):
-        return True
-    try:
-        return all((root / rel).resolve() == root / rel and identity(root / rel) == previous
-                   for rel, previous in state["locations"].items())
-    except (OSError, RuntimeError):
-        return False
 
 
 def advance(state, now, changed):
@@ -138,16 +112,15 @@ def reserve(home, state, event, root, baseline, session_path=None):
             old = load(path)
             if (old and (session_path is None or old["id"] != owner)) or (owner and not old):
                 continue  # Another generation already owns this record.
-            location = state["locations"][rel]
-            name = repo.relative_to(base).as_posix() if location[2] and scope.inside(base, repo) else ""
+            name = rel or (repo.relative_to(base).as_posix()
+                           if workspace.has_git(repo) and scope.inside(base, repo) else "")
             row = dict(id=secrets.token_hex(16), provider=state["provider"], workspace=key,
-                       identity=location, name=name, baseline=snap, risks=state["risks"],
+                       name=name, baseline=snap, risks=state["risks"],
                        isolated=bool(state.get("isolated")), created=int(time.time()))
-            failed = state.get("failed_targets", {}).get(rel)
-            if not failed and state["status"] == "user_input_required" and not state["history"]:
-                failed = state.get("deferred", {}).get(rel)
-            if failed and failed != snap["id"]:
-                row.update(failed_target=failed, build=state["build"], preferences=state["preferences"])
+            # A review requested since then and left without an answer is owed again.
+            asked = state.get("asked", {}).get(rel) or not state["history"] and old and old.get("asked")
+            if asked and asked != snap["id"]:
+                row["asked"] = asked
             if row["isolated"]:
                 row["request"] = state["contract"]
                 row["original"] = state.get("original_request", row["request"])
@@ -196,10 +169,10 @@ def suspend(home, state, event, root, baseline, session_path, *, renew=True):
     if not state["round"]:
         if "heads" in baseline:
             keep = involved(state, root, baseline["heads"])
-            notice(session_path, state, root, scope.subset(baseline, baseline["heads"].keys() - keep))
+            notice(session_path, root, scope.subset(baseline, baseline["heads"].keys() - keep))
             baseline = scope.subset(baseline, keep)
         elif not (state.get("worked") or owned(state)):
-            notice(session_path, state, root, baseline)
+            notice(session_path, root, baseline)
             return []
     return reserve(home, state, event, root, baseline, session_path if renew else None)
 
@@ -208,11 +181,10 @@ def clear_reverts(saved, git, landed=None):
     deadline = time.monotonic() + 12
     for path, row, repo in saved:
         try:
-            if time.monotonic() >= deadline or repo.resolve() != repo or identity(repo) != row["identity"]:
+            if time.monotonic() >= deadline or repo.resolve() != repo:
                 continue
             now = workspace.snapshot(repo, git)["id"]
-            if ((now == row["baseline"]["id"] or landed == (str(repo), row["baseline"]["id"], now))
-                    and repo.resolve() == repo and identity(repo) == row["identity"]):
+            if now == row["baseline"]["id"] or landed == (str(repo), row["baseline"]["id"], now):
                 retire(path, row["id"])
         except (ValueError, RuntimeError, OSError):
             continue  # Keep uncertain work visible, including missing checkouts.
@@ -222,7 +194,7 @@ def noticed(session_path):
     return read(session_path.with_suffix(".noticed"), {"rows": {}, "told": []})
 
 
-def notice(session_path, state, root, snap):
+def notice(session_path, root, snap):
     """Keep the earliest fingerprint of a change nobody here is known to have made.
 
     This is not a pending review. It blocks nothing and starts nothing. An
@@ -232,7 +204,7 @@ def notice(session_path, state, root, snap):
     before = len(book["rows"])
     for rel, _, part in parts(root, snap):
         if rel not in book["rows"] and len(book["rows"]) < 12:
-            book["rows"][rel] = dict(baseline=part, identity=state["locations"][rel], since=int(time.time()))
+            book["rows"][rel] = dict(baseline=part, since=int(time.time()))
     if len(book["rows"]) != before:
         atomic(session_path.with_suffix(".noticed"), encode(book))
 
@@ -249,7 +221,7 @@ def refresh(session_path, root, git, *, drop=()):
             continue
         repo = root / rel
         try:
-            if (time.monotonic() < deadline and repo.resolve() == repo and identity(repo) == row["identity"]
+            if (time.monotonic() < deadline and repo.resolve() == repo
                     and workspace.snapshot(repo, git)["id"] == row["baseline"]["id"]):
                 continue
         except (ValueError, RuntimeError, OSError):
@@ -267,9 +239,7 @@ def idle(home, state, root, git, event, session_path):
     deadline = time.monotonic() + 12
     for rel, repo, part in parts(root, baseline):
         try:
-            # Never read a directory that replaced the one this turn saw.
-            here = (time.monotonic() < deadline and repo.resolve() == repo
-                    and identity(repo) == state["locations"][rel])
+            here = time.monotonic() < deadline and repo.resolve() == repo  # Never follow a new link.
             now = workspace.snapshot(repo, git)["id"] if here else None
         except (ValueError, RuntimeError, OSError):
             now = None
@@ -283,15 +253,14 @@ def idle(home, state, root, git, event, session_path):
             changed.append(rel)
         state["last"] = now or ""
     if changed:
-        notice(session_path, state, root, scope.subset(baseline, changed) if "heads" in baseline else baseline)
+        notice(session_path, root, scope.subset(baseline, changed) if "heads" in baseline else baseline)
     return ("review_pending" if pending else "changes_noticed" if changed else
             "no_checkout" if baseline.get("heads") == {} else "unchanged")
 
 
 def leave(state, root, now):
     """Remember where a finished turn left its checkouts. Something it started may still write there."""
-    if places := {rel: state["locations"][rel] for rel, _, _ in parts(root, now)}:
-        state["left"] = dict(snap=now, locations=places)
+    state["left"] = dict(snap=now)
 
 
 def catch_up(home, state, left, root, git, prefs, session_path):
@@ -310,8 +279,8 @@ def catch_up(home, state, left, root, git, prefs, session_path):
                 or rel and scope.isolated(state["provider"], repo, prefs)):
             continue
         try:
-            if repo.resolve() != repo or identity(repo) != left["locations"][rel]:
-                continue  # A different directory now. Nothing to compare.
+            if repo.resolve() != repo:
+                continue  # A link now. Nothing to compare.
             if not rel:
                 now = state["baseline"]["id"]
             else:
@@ -321,7 +290,7 @@ def catch_up(home, state, left, root, git, prefs, session_path):
         if now != part["id"]:
             changed.append(rel)
     if changed:
-        notice(session_path, left, root, scope.subset(left["snap"], changed) if "heads" in left["snap"] else left["snap"])
+        notice(session_path, root, scope.subset(left["snap"], changed) if "heads" in left["snap"] else left["snap"])
 
 
 def announce(home, state, event, session_path, releases=()):
@@ -341,7 +310,7 @@ def announce(home, state, event, session_path, releases=()):
     text = []
     if pending:
         text.append("Review pending for " + encode(pending).decode().strip()
-                    + ". It continues with the next edit or command there.")
+                    + ". It continues with the next change there or a prompt starting with [assurance retry].")
     if unknown:
         text.append("Changed or unreadable during this conversation, writer unknown: " + encode(unknown).decode().strip()
                     + ". No review started. A prompt starting with [assurance retry] asks for one.")
@@ -383,7 +352,7 @@ def resume(home, state, event, root, prefs, ttl):
         if row["isolated"] != scope.isolated(state["provider"], repo, prefs):
             continue
         try:
-            if repo.resolve() != repo or identity(repo) != row["identity"]:
+            if repo.resolve() != repo:
                 continue
         except (OSError, RuntimeError):
             continue
@@ -415,17 +384,13 @@ def resume(home, state, event, root, prefs, ttl):
             state["checkouts"] = len(snap["heads"])
         else:
             snap = original
-        # A failed review can suppress duplicate dispatch only. The original
-        # baseline and pending ID still govern review, revert and deployment.
-        if (row.get("failed_target") and row["build"] == state["build"]
-                and row["preferences"] == state["preferences"]
-                and not event.prompt.lstrip().startswith("[assurance retry]")):
-            state.setdefault("deferred", {})[name if grouped else ""] = row["failed_target"]
+        # This suppresses a repeated request only. The original baseline and
+        # pending ID still govern review, revert and deployment.
+        if row.get("asked"):
+            state.setdefault("deferred", {})[name if grouped else ""] = row["asked"]
         state.setdefault("resumed", {})[row["workspace"]] = row["id"]
-        state.setdefault("locations", {})[name if grouped else ""] = row["identity"]
         state["risks"] = sorted(set(state["risks"]) | set(row["risks"]))
     state.update(baseline=snap, initial=snap["id"])
-    remember_roots(state, root)
     return request
 
 
@@ -455,7 +420,7 @@ def recall(home, state, event, root, prefs, session_path):
         repo = root / rel
         key = digest(str(repo))
         try:
-            if (grouped != bool(rel) or repo.resolve() != repo or identity(repo) != row["identity"]
+            if (grouped != bool(rel) or repo.resolve() != repo
                     or any(repo.is_relative_to(p) or Path(p).is_relative_to(repo) for p in (home, *prefs["exclude"]))
                     or grouped and scope.isolated(state["provider"], repo, prefs)):
                 continue
@@ -470,7 +435,6 @@ def recall(home, state, event, root, prefs, session_path):
         if merged is None:
             continue
         snap = merged
-        state.setdefault("locations", {})[rel] = row["identity"]
         state.setdefault("recalled", []).append(rel)
     state.update(baseline=snap, initial=snap["id"])
 
@@ -482,12 +446,11 @@ def separate(state, root, now, session_path):
     if not outside:
         return
     unowned = {rel for rel in outside if digest(str(root / rel)) not in owned(state)}
-    notice(session_path, state, root, scope.subset(before, unowned))
+    notice(session_path, root, scope.subset(before, unowned))
     state["separate"] = sorted(outside)
     state["elsewhere"] = sorted(outside - unowned)
     for rel in outside:
         state.get("resumed", {}).pop(digest(str(root / rel)), None)
-        state["locations"].pop(rel)
     state["baseline"] = scope.subset(before, now["heads"])
     state["initial"] = state["baseline"]["id"]
 

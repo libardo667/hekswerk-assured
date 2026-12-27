@@ -178,7 +178,7 @@ adapter contract before relying on coverage.
 | unchanged | No visible difference at normal Stop |
 | review_pending | This turn did no work in a checkout that still awaits review. The original baseline is kept |
 | changes_noticed | Files changed or became unreadable during a turn without work. Writer unknown. Not pending, blocks nothing |
-| review_deferred | The same failed snapshot remains pending. No new reviewer call or pass |
+| review_deferred | A review was already requested for these files and did not pass. It remains pending. No new request or pass |
 | user_input_required | The parent paused for input. Look for a separate pending review covering earlier changes |
 | review_reported | A tagged Codex child result or tagged Antigravity delivery, a linked prediction and comparison, and a parent pass report on the review target |
 | dispatch_reported | Historical 0.1.0 launch-only evidence. Current builds require a tagged delivery and classify a missing delivery as incomplete |
@@ -262,7 +262,7 @@ background continuation mechanism.
 An active baseline contains relative filenames and digests. Closure
 discards that copy and may keep the final fingerprint until the next prompt. Dispatching a native review or pausing a turn
 saves a separate
-copy of the starting fingerprints, Git heads, directory identities,
+copy of the starting fingerprints, Git heads,
 eligible checkout names and risk hints. The dispatching turn keeps its
 normal repair budget. A later turn resuming those edits is read-only.
 Cancellation needs no extra checkout scan. All participating checkouts
@@ -291,12 +291,14 @@ without work goes unnoticed. An explicit `[assurance retry]` reviews a notice.
 See [pause recovery](../README.md#when-a-decision-is-needed).
 
 On a new prompt in the same workspace, preserve the original baseline of
-an unfinished native review even if the child has yet to reply. A stable,
-delivered native review with a valid prediction and an explicit
-`unresolved failed` report also records the failed fingerprint per checkout.
-Only that fingerprint under the same build and settings can wait quietly.
+an unfinished native review even if the child has yet to reply. When the
+agent answers a review request without a pass, whether failed, postponed or
+incomplete, the reviewed fingerprint is recorded per checkout. The same
+fingerprint is never requested again on its own, so an agent is only sent
+back when there is something new to review. A review that was interrupted or
+paused before an answer is requested again after the next work there.
 Normal Stop still scans for edits and exact reverts. On home turns
-unchanged failed siblings stay pending outside the active review. An explicit
+unchanged siblings already asked about stay pending outside the active review. An explicit
 `[assurance retry]` prompt prefix requests a fresh review. Requests for
 deployment review always check the complete scope. This rule does not
 apply to isolated reviews or split nested checkouts.

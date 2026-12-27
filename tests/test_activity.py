@@ -330,7 +330,7 @@ class Activity(unittest.TestCase):
             self.start(p, cwd=self.mine, turn="next")
             self.assertEqual(self.pending(), {"mine"})
 
-    def test_late_changes_respect_pending_work_and_replaced_checkouts(self):
+    def test_late_changes_respect_pending_work_and_compare_by_path(self):
         for p in self.clients():
             self.start(p, turn="edit")
             self.write(p, self.mine / "edit", turn="edit")
@@ -347,9 +347,13 @@ class Activity(unittest.TestCase):
             self.stop(p, turn="run")
             parked = self.mine.rename(self.home / "parked")
             shutil.copytree(parked, self.mine)
+            self.start(p, turn="same")
+            self.assertEqual(self.notices(), [])  # An identical copy at the same path is no change.
+            self.bash(p, "make -C mine", turn="same")
+            self.stop(p, turn="same")
             (self.mine / "other").touch()
             self.start(p, turn="chat")
-            self.assertEqual(self.notices(), [])
+            self.assertEqual(self.notices(), ["mine"])
             shutil.rmtree(self.mine)
             parked.rename(self.mine)
 
@@ -440,13 +444,124 @@ class Activity(unittest.TestCase):
                                 if stage == "open":
                                     self.assertIn("during", reason or "")
                             elif then == "stop":
-                                self.quiet(self.stop(p, cwd=cwd, turn="old"))
+                                if stage == "open" and cwd == self.mine:
+                                    (self.mine / "during").touch()  # Edited before the upgrade.
+                                    self.assertIn("during", self.stop(p, cwd=cwd, turn="old") or "")
+                                else:
+                                    self.quiet(self.stop(p, cwd=cwd, turn="old"))
                             self.start(p, cwd=cwd, turn="new")
                             self.write(p, self.mine / "after", cwd=cwd, turn="new")
                             reason = self.stop(p, cwd=cwd, turn="new") or ""
                             self.assertIn("after", reason)
                             if then == "tool" and stage == "open":
                                 self.assertIn("during", reason)
+
+    HANDBACK = ('<agent-message from="a1b2">\n[Subagent hand-back] The text below is the final report of a subagent '
+                'this session delegated to. The report follows:\n  assured-review-{0} final\n</agent-message>')
+
+    def answer(self, p, reason, outcome, **kw):
+        """Deliver a reviewer and report. The words an agent uses to close a round, for good or ill."""
+        token = reason.split("]")[0].split()[-1]
+        final = f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]'
+        if p == "claude":
+            self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
+        elif p == "codex":
+            self.send(p, "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer", last_assistant_message=final, **kw)
+        line = f"assured-{token} unresolved {outcome}"
+        extra = (dict(result=line) if p == "antigravity" else
+                 dict(tool_response={"stdout": line} if p == "claude" else line))
+        self.send(p, "PostToolUse", tool_name="Bash", tool_input={"command": "echo " + line}, **extra, **kw)
+        self.quiet(self.stop(p, stop_hook_active=True, **kw))
+
+    def test_the_same_files_are_asked_about_once(self):
+        """A failed or postponed review used to be requested again after every later command."""
+        for outcome in ("failed", "incomplete"):
+            for cwd in (self.home, self.mine):
+                for p in self.clients():
+                    with self.subTest(client=p, outcome=outcome, cwd=cwd.name):
+                        self.start(p, cwd=cwd)
+                        self.write(p, self.mine / "edit", cwd=cwd)
+                        self.answer(p, self.stop(p, cwd=cwd), outcome, cwd=cwd)
+                        for turn in ("one", "two"):
+                            self.start(p, cwd=cwd, turn=turn)
+                            self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn=turn)
+                            self.quiet(self.stop(p, cwd=cwd, turn=turn))
+                            self.assertEqual(self.pending(), {"mine"})
+                        # Losing a later turn does not make old files new.
+                        self.start(p, cwd=cwd, turn="lost")
+                        self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="lost")
+                        self.start(p, cwd=cwd, turn="three")
+                        self.bash(p, "make -C " + shlex.quote(str(self.mine)), cwd=cwd, turn="three")
+                        self.quiet(self.stop(p, cwd=cwd, turn="three"))
+                        # Asking for it, or changing something, does.
+                        self.start(p, cwd=cwd, turn="ask", prompt="[assurance retry] again")
+                        self.assertIn("edit", self.stop(p, cwd=cwd, turn="ask", prompt="[assurance retry] again"))
+                        self.start(p, cwd=cwd, turn="more")
+                        self.write(p, self.mine / "more", cwd=cwd, turn="more")
+                        reason = self.stop(p, cwd=cwd, turn="more")
+                        self.assertIn("more", reason)
+                        self.assertIn("edit", reason)
+
+    def test_an_interrupted_or_paused_review_is_asked_for_again(self):
+        """Nobody answered that request yet."""
+        for p in self.clients():
+            self.start(p)
+            self.write(p, self.mine / "edit")
+            self.assertTrue(self.stop(p))
+            self.start(p, turn="next")
+            self.bash(p, "make -C mine", turn="next")
+            self.assertIn("mine/edit", self.stop(p, turn="next"))
+
+    def test_a_reviewer_handing_back_its_report_keeps_the_round(self):
+        """Claude 2.1.358 also delivers a background report as an agent message, under a new prompt ID."""
+        running = [{"id": "a", "type": "subagent", "status": "running"}]
+        self.start("claude")
+        self.write("claude", self.mine / "edit")
+        reason = self.stop("claude")
+        token = reason.split("]")[0].split()[-1]
+        self.assertIsNone(self.stop("claude", stop_hook_active=True, background_tasks=running))
+        self.send("claude", "SubagentStop", agent_id="r", agent_type="hekswerk_reviewer",
+                  last_assistant_message=f'assured-review-{token} final\nassured-pair-{token} [["a",1,1],["b",0,1]]')
+        self.start("claude", turn="back", prompt=self.HANDBACK.format(token))
+        state = lifecycle.load(next((self.data / "sessions").glob("*.json")))
+        self.assertEqual((state["status"], state["token"], state["history"][0]["reviewers"]),
+                         ("review_requested", token, 1))
+        # Another conversation's message is a new request, not a report.
+        self.start("claude", turn="peer", prompt='<agent-message from="other">\nPlease continue.')
+        state = lifecycle.load(next((self.data / "sessions").glob("*.json")))
+        self.assertEqual(state["status"], "tracking")
+
+    def test_a_replaced_or_new_checkout_is_still_reviewed(self):
+        """The path names the project. A new repository there once silenced every later review."""
+        for cwd in (self.home, self.mine):
+            for p in self.clients():
+                for case in ("init", "recreated"):
+                    with self.subTest(client=p, case=case, cwd=cwd.name):
+                        shutil.rmtree(self.data, ignore_errors=True)
+                        shutil.rmtree(self.mine)
+                        subprocess.run([self.git, "init", "-q", str(self.mine)], check=True)
+                        run = lambda *a: subprocess.run([self.git, "-c", "user.name=T", "-c", "user.email=t@example.org",
+                                                         *a], check=True, capture_output=True)
+                        if case == "init" and cwd == self.mine:
+                            shutil.rmtree(self.mine / ".git")
+                        self.start(p, cwd=cwd, turn="a")
+                        self.write(p, self.mine / "one", cwd=cwd, turn="a")
+                        self.start(p, cwd=cwd, turn="b")  # Interrupted. Its record binds the original folder.
+                        self.assertEqual(len(list(continuity.entries(self.data))), 1)
+                        kept = self.home / "kept"
+                        if case == "recreated" or cwd == self.home:
+                            self.mine.rename(kept)
+                            self.mine.mkdir()
+                        self.bash(p, "git init " + shlex.quote(str(self.mine)), cwd=cwd, turn="b")
+                        run("init", "-q", str(self.mine))
+                        self.write(p, self.mine / "two", cwd=cwd, turn="b")
+                        self.assertIn("two", self.stop(p, cwd=cwd, turn="b") or "")
+                        self.start(p, cwd=cwd, turn="c")
+                        self.write(p, self.mine / "three", cwd=cwd, turn="c")
+                        reason = self.stop(p, cwd=cwd, turn="c") or ""
+                        self.assertIn("two", reason)
+                        self.assertIn("three", reason)
+                        shutil.rmtree(kept, ignore_errors=True)
 
     def test_other_changes_between_turns_are_noticed_not_reviewed(self):
         for p in self.clients():
@@ -522,18 +637,6 @@ class Activity(unittest.TestCase):
             self.bash(p, "make", cwd=self.mine, child=True)
             (self.mine / "delegated").touch()
             self.assertIn("mine/delegated", self.stop(p) or "")
-
-    def test_a_replacement_directory_is_never_read(self):
-        from assurance import workspace
-        for p in self.clients():
-            self.start(p)
-            self.bash(p, "git -C peer status")
-            parked = self.peer.rename(self.home / "parked")
-            shutil.copytree(parked, self.peer)
-            with patch.object(workspace, "inventory", side_effect=AssertionError("read a replacement")):
-                self.assertIn("unreadable", self.stop(p).text)
-            shutil.rmtree(self.peer)
-            parked.rename(self.peer)
 
     def test_interruption_owes_only_the_checkouts_worked_in(self):
         for p in self.clients():

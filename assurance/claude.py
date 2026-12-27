@@ -16,6 +16,8 @@ EVENTS = ("UserPromptSubmit", "Stop", "StopFailure", "SubagentStop", "PreToolUse
 TRUST = ("Start a new Claude Code session, inspect /hooks for all seven assurance commands "
          "and check that /agents lists hekswerk_reviewer. For automatic delegation, give the "
          "reviewer standing permission in CLAUDE.md. See the Claude Code activation guide.")
+# How a finished background agent arrives. A message from another conversation has no hand-back line.
+FINISHED = re.compile(r'<task-notification>|<agent-message from="[^"\n]*">\s*\[Subagent hand-back\]')
 DISPATCH = ("Use the Agent tool with subagent_type hekswerk_reviewer and run_in_background false. Never fork. "
             "If that role is unavailable, use a fresh general-purpose agent with the personal brief in "
             "$CLAUDE_CONFIG_DIR/agents/hekswerk_reviewer.md (~/.claude by default). "
@@ -89,7 +91,7 @@ def normalize(raw: dict) -> Event | None:
                      tool_cwd=command_directory(raw, params) if cmd else "")
     if name == "UserPromptSubmit":
         prompt = _string(raw, "prompt")
-        return Event("start", **args, prompt=prompt, resumes=prompt.startswith("<task-notification>"))
+        return Event("start", **args, prompt=prompt, resumes=bool(FINISHED.match(prompt)))
     if name == "StopFailure":
         return Event("cancel", **args, signal="error")
     if name == "Stop":

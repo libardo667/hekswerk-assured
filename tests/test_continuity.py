@@ -185,14 +185,17 @@ class Continuity(unittest.TestCase):
         token = re.search("Pending review codex ([0-9a-f]+)", self.status())[1]
         h.cli("waive", token, "--dry-run", installed=True)
         self.begin("codex", "reply")
-        self.assertIn('"before"', h.stop("codex", turn="reply")["reason"])
+        self.assertFalse(h.stop("codex", turn="reply"))  # Postponed. Nothing changed, so nothing new to ask.
+        self.assertIn("Pending review codex " + token, self.status())
+        self.begin("codex", "ask", prompt="[assurance retry]")
+        self.assertIn('"before"', h.stop("codex", turn="ask")["reason"])
         h.cli("waive", token, installed=True)
         self.assertNotIn("Pending review", self.status())
         h.cli("waive", token, installed=True, ok=False)
         self.begin("codex", "next")
         self.assertFalse(h.stop("codex", turn="next"))
 
-    def test_replacement_during_resume_cannot_clear_the_original(self):
+    def test_another_folder_at_the_same_path_cannot_clear_the_original(self):
         h = self.h
         tag = self.begin("codex", "t")
         (self.repo/"private").touch()
@@ -200,8 +203,9 @@ class Continuity(unittest.TestCase):
         self.begin("codex", "resume")
         parked = h.temp/"parked"
         self.repo.rename(parked)
-        self.other.rename(self.repo)  # Different checkout that looks like a complete revert.
-        self.assertFalse(h.stop("codex", turn="resume"))
+        (self.other/"foreign").touch()
+        self.other.rename(self.repo)
+        self.assertIn('"foreign"', h.stop("codex", turn="resume")["reason"])
         self.assertIn("Pending review", self.status())
         self.repo.rename(self.other)
         parked.rename(self.repo)
