@@ -45,3 +45,21 @@ jobs:
         run: |
           python -B showcase/profiles/test_post_compaction_guard.py
           python -I -S -B showcase/trials/replay.py
+
+  # The names the main branch requires. Each passes only when every part above passed.
+  verified:
+    name: ${{ matrix.system }}
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        system:
+          - ubuntu-latest / Python 3.13
+          - ubuntu-latest / Python 3.11
+          - macos-latest / Python 3.13
+          - windows-latest / Python 3.13
+    steps:
+      - name: Require every part on every system
+        run: test "${{ needs.verify.result }}" = success
